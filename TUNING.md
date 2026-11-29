@@ -5,7 +5,7 @@
 - Intel Core i5-9300H, 4 physical cores / 8 logical processors
 - 16 GB RAM
 - Windows x64
-- YACE 1.0, embedded 768 -> 512 x2 -> 1 SCReLU NNUE
+- YACE 1.1.0, embedded 768 -> 512 x2 -> 1 SCReLU NNUE
 
 ## Best known settings for score
 
@@ -46,7 +46,7 @@ The current aggressive Chess Lab profile (Aggression 210, Contempt 120, Sacrific
 
 ## Drofa 4.1 comparison
 
-Drofa 4.1.0 (`Drofa_popcnt.exe`) is an approximately 3244 CCRL Blitz engine. It is substantially stronger in search depth and endgame play than YACE 1.0.
+Drofa 4.1.0 (`Drofa_popcnt.exe`) is an approximately 3244 CCRL Blitz engine. It is substantially stronger in search depth and endgame play than YACE 1.0/1.1.0.
 
 A maximum-level diagnostic at 2500 ms per move, with YACE on 4 threads / 512 MB and Drofa on 4 threads / 512 MB, produced:
 

@@ -2,7 +2,7 @@
 
 > **Name and provenance notice.** This repository is **YACE — Yet Another Chess Engine**, a new independent engine. It is **not** the early-2000s chess engine also called **Yace** / **YACE**, including the old engine sometimes referred to as **IPZ 2000**. It is not derived from that engine, shares no code or NNUE weights with it, and is not affiliated with its author. The search, board code, UCI layer, datagen, and NNUE integration here are the implementation in this repository. The only third-party material is documented in `THIRD_PARTY_NOTICES.md`.
 
-YACE is a native Windows x64 C++20 UCI chess engine with a 768 -> 512 x2 -> 1 SCReLU NNUE and an aggressive root-side evaluation. It builds as a single `yace.exe` with no runtime files.
+YACE is a native Windows x64 C++20 UCI chess engine with a 768 -> 512 x2 -> 1 SCReLU NNUE and an aggressive root-side evaluation. It builds as a single `yace.exe` with no runtime files. Current version: **1.1.0**.
 
 ## Toolchain
 
@@ -91,3 +91,4 @@ The 2750-2800 Elo figure is the design target for the search and aggression stac
 - `LICENSE`
 - `THIRD_PARTY_NOTICES.md`
 - `TUNING.md`
+- `CHANGELOG.md`

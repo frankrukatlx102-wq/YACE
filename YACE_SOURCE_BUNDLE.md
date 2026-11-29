@@ -3372,8 +3372,9 @@ int SearchWorker::negamax(int depth, int alpha, int beta, int ply, bool isPv, bo
         const bool quiet = move.isQuiet();
         const bool givesCheck = board_.givesCheck(move);
         const bool nearKingMove = distanceBetween(move.to(), enemyKing) <= 2;
+        const PieceType movingType = typeOf(board_.pieceOn(move.from()));
         const bool dangerousQuiet = givesCheck || nearKingMove
-            || typeOf(board_.pieceOn(move.from())) == Queen;
+            || movingType == Queen || movingType == King;
         if (!isPvNode && !inCheck && quiet && depth <= 7 && !dangerousQuiet
             && played > 5 + 2 * depth * depth) {
             continue;
@@ -3410,10 +3411,8 @@ int SearchWorker::negamax(int depth, int alpha, int beta, int ply, bool isPv, bo
                 const bool nearKing = distanceBetween(move.to(), enemyKing) <= 2
                     || distanceBetween(move.to(), enemyKing) < distanceBetween(move.from(), enemyKing);
                 const bool dangerous = givesCheck || opensLine || counter == move
-                    || typeOf(board_.pieceOn(move.from())) == Queen;
-                if (dangerous) {
-                    reduction = 0;
-                } else if (nearKing) {
+                    || movingType == Queen || movingType == King;
+                if (dangerous || nearKing) {
                     reduction = 0;
                 }
                 if (!isPv) {
@@ -3600,10 +3599,10 @@ void SearchManager::prepareTiming(const Board& root, const SearchLimits& limits)
         const std::int64_t increment = root.sideToMove() == White
             ? limits.whiteIncrementMilliseconds : limits.blackIncrementMilliseconds;
         if (timeLeft > 0) {
-            const int moves = limits.movesToGo > 0 ? std::min(limits.movesToGo, 60) : 30;
-            soft = timeLeft / moves + increment * 2 / 3;
-            soft = std::max<std::int64_t>(1, std::min(soft, timeLeft * 3 / 4));
-            hard = std::max<std::int64_t>(1, std::min(timeLeft - 20, soft * 4 + increment));
+            const int moves = limits.movesToGo > 0 ? std::min(limits.movesToGo, 60) : 20;
+            soft = timeLeft / moves + increment * 3 / 4;
+            soft = std::max<std::int64_t>(1, std::min(soft, timeLeft * 2 / 3));
+            hard = std::max<std::int64_t>(1, std::min(timeLeft - 30, soft * 4 + increment * 2));
             hard = std::max(soft, hard);
         }
     }
@@ -4069,7 +4068,7 @@ void UciEngine::handleCommand(const std::string& line) {
 }
 
 void UciEngine::handleUci() {
-    println("id name YACE 1.0");
+    println("id name YACE 1.1.0");
     println("id author YACE contributors");
     println("option name Hash type spin default 128 min 1 max 32768");
     println("option name Threads type spin default 1 min 1 max 128");
