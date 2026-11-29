@@ -90,3 +90,4 @@ The 2750-2800 Elo figure is the design target for the search and aggression stac
 - `book.epd`
 - `LICENSE`
 - `THIRD_PARTY_NOTICES.md`
+- `TUNING.md`
