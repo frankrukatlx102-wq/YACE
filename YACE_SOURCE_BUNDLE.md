@@ -1,0 +1,4345 @@
+# YACE Full Source Bundle
+
+This bundle contains the complete compilable source in dependency order. The compiled project uses the individual files in the project root.
+
+## `types.hpp`
+
+```cpp
+#pragma once
+
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <cstdint>
+#include <cstdlib>
+#include <string>
+#include <string_view>
+
+namespace yace {
+
+using Bitboard = std::uint64_t;
+
+constexpr int MaxSearchPly = 160;
+constexpr int MaxGamePly = 1024;
+constexpr int MaxMoves = 256;
+constexpr int MaxPvLength = MaxSearchPly + 8;
+constexpr int Infinity = 32700;
+constexpr int MateScore = 32000;
+constexpr int MateBound = MateScore - MaxSearchPly;
+constexpr int NoScore = 32701;
+constexpr int DrawScore = 0;
+
+enum Color : std::uint8_t {
+    White = 0,
+    Black = 1,
+    ColorNone = 2
+};
+
+constexpr Color opposite(Color color) noexcept {
+    return static_cast<Color>(color ^ 1);
+}
+
+enum PieceType : std::uint8_t {
+    Pawn = 0,
+    Knight = 1,
+    Bishop = 2,
+    Rook = 3,
+    Queen = 4,
+    King = 5,
+    PieceTypeNone = 6
+};
+
+enum Piece : std::uint8_t {
+    WhitePawn = 0,
+    WhiteKnight = 1,
+    WhiteBishop = 2,
+    WhiteRook = 3,
+    WhiteQueen = 4,
+    WhiteKing = 5,
+    BlackPawn = 6,
+    BlackKnight = 7,
+    BlackBishop = 8,
+    BlackRook = 9,
+    BlackQueen = 10,
+    BlackKing = 11,
+    Empty = 12,
+    PieceNone = 12
+};
+
+constexpr Piece makePiece(Color color, PieceType type) noexcept {
+    return static_cast<Piece>(static_cast<int>(color) * 6 + static_cast<int>(type));
+}
+
+constexpr PieceType typeOf(Piece piece) noexcept {
+    return static_cast<PieceType>(static_cast<int>(piece) % 6);
+}
+
+constexpr Color colorOf(Piece piece) noexcept {
+    return static_cast<Color>(static_cast<int>(piece) / 6);
+}
+
+constexpr bool isPiece(Piece piece) noexcept {
+    return piece < Empty;
+}
+
+enum Square : std::uint8_t {
+    a1 = 0, b1, c1, d1, e1, f1, g1, h1,
+    a2, b2, c2, d2, e2, f2, g2, h2,
+    a3, b3, c3, d3, e3, f3, g3, h3,
+    a4, b4, c4, d4, e4, f4, g4, h4,
+    a5, b5, c5, d5, e5, f5, g5, h5,
+    a6, b6, c6, d6, e6, f6, g6, h6,
+    a7, b7, c7, d7, e7, f7, g7, h7,
+    a8, b8, c8, d8, e8, f8, g8, h8,
+    SquareNone = 64
+};
+
+constexpr int fileOf(Square square) noexcept {
+    return static_cast<int>(square) & 7;
+}
+
+constexpr int rankOf(Square square) noexcept {
+    return static_cast<int>(square) >> 3;
+}
+
+constexpr Square makeSquare(int file, int rank) noexcept {
+    return static_cast<Square>((rank << 3) | file);
+}
+
+constexpr Square relativeSquare(Color color, Square square) noexcept {
+    return color == White ? square : static_cast<Square>(static_cast<int>(square) ^ 56);
+}
+
+constexpr int relativeRank(Color color, Square square) noexcept {
+    return color == White ? rankOf(square) : 7 - rankOf(square);
+}
+
+constexpr Square flipSquare(Square square) noexcept {
+    return static_cast<Square>(static_cast<int>(square) ^ 56);
+}
+
+constexpr Bitboard squareBit(Square square) noexcept {
+    return Bitboard{1} << static_cast<int>(square);
+}
+
+constexpr bool isValidSquare(Square square) noexcept {
+    return square < SquareNone;
+}
+
+constexpr int distanceBetween(Square first, Square second) noexcept {
+    const int fileDistance = std::abs(fileOf(first) - fileOf(second));
+    const int rankDistance = std::abs(rankOf(first) - rankOf(second));
+    return std::max(fileDistance, rankDistance);
+}
+
+enum CastlingRight : std::uint8_t {
+    WhiteKingSide = 1,
+    WhiteQueenSide = 2,
+    BlackKingSide = 4,
+    BlackQueenSide = 8,
+    CastlingNone = 0,
+    CastlingAll = 15
+};
+
+constexpr CastlingRight kingSideRight(Color color) noexcept {
+    return static_cast<CastlingRight>(1u << (static_cast<int>(color) * 2));
+}
+
+constexpr CastlingRight queenSideRight(Color color) noexcept {
+    return static_cast<CastlingRight>(2u << (static_cast<int>(color) * 2));
+}
+
+enum MoveFlag : std::uint8_t {
+    QuietMove = 0,
+    DoublePawnPush = 1,
+    KingCastle = 2,
+    QueenCastle = 3,
+    CaptureMove = 4,
+    EnPassantCapture = 5,
+    PromoteKnight = 6,
+    PromoteBishop = 7,
+    PromoteRook = 8,
+    PromoteQueen = 9,
+    CapturePromoteKnight = 10,
+    CapturePromoteBishop = 11,
+    CapturePromoteRook = 12,
+    CapturePromoteQueen = 13
+};
+
+class Move {
+public:
+    constexpr Move() noexcept = default;
+    explicit constexpr Move(std::uint16_t raw) noexcept : raw_(raw) {}
+
+    static constexpr Move create(Square from, Square to, MoveFlag flag = QuietMove) noexcept {
+        return Move(static_cast<std::uint16_t>(
+            static_cast<std::uint16_t>(from) |
+            (static_cast<std::uint16_t>(to) << 6) |
+            (static_cast<std::uint16_t>(flag) << 12)));
+    }
+
+    static constexpr Move none() noexcept {
+        return Move{};
+    }
+
+    constexpr Square from() const noexcept {
+        return static_cast<Square>(raw_ & 63);
+    }
+
+    constexpr Square to() const noexcept {
+        return static_cast<Square>((raw_ >> 6) & 63);
+    }
+
+    constexpr MoveFlag flag() const noexcept {
+        return static_cast<MoveFlag>((raw_ >> 12) & 15);
+    }
+
+    constexpr std::uint16_t raw() const noexcept {
+        return raw_;
+    }
+
+    constexpr bool isNone() const noexcept {
+        return raw_ == 0;
+    }
+
+    constexpr bool isCapture() const noexcept {
+        const int value = static_cast<int>(flag());
+        return value == CaptureMove || value == EnPassantCapture || value >= CapturePromoteKnight;
+    }
+
+    constexpr bool isPromotion() const noexcept {
+        return static_cast<int>(flag()) >= PromoteKnight;
+    }
+
+    constexpr bool isCastle() const noexcept {
+        return flag() == KingCastle || flag() == QueenCastle;
+    }
+
+    constexpr bool isQuiet() const noexcept {
+        return !isCapture() && !isPromotion();
+    }
+
+    constexpr bool isDoublePush() const noexcept {
+        return flag() == DoublePawnPush;
+    }
+
+    constexpr PieceType promotionType() const noexcept {
+        const int value = static_cast<int>(flag());
+        if (value < PromoteKnight) {
+            return PieceTypeNone;
+        }
+        const int base = value >= CapturePromoteKnight ? value - CapturePromoteKnight : value - PromoteKnight;
+        return static_cast<PieceType>(base + Knight);
+    }
+
+    constexpr bool operator==(const Move& other) const noexcept {
+        return raw_ == other.raw_;
+    }
+
+    constexpr bool operator!=(const Move& other) const noexcept {
+        return raw_ != other.raw_;
+    }
+
+    constexpr explicit operator bool() const noexcept {
+        return raw_ != 0;
+    }
+
+private:
+    std::uint16_t raw_ = 0;
+};
+
+static_assert(sizeof(Move) == 2);
+
+constexpr int pieceValue(PieceType type) noexcept {
+    constexpr int values[6] = {100, 320, 330, 500, 900, 0};
+    return values[static_cast<int>(type)];
+}
+
+constexpr int piecePhase(PieceType type) noexcept {
+    constexpr int phases[6] = {0, 1, 1, 2, 4, 0};
+    return phases[static_cast<int>(type)];
+}
+
+constexpr int phaseMaximum = 24;
+
+constexpr int scoreToTt(int score, int ply) noexcept {
+    if (score >= MateBound) {
+        return score + ply;
+    }
+    if (score <= -MateBound) {
+        return score - ply;
+    }
+    return score;
+}
+
+constexpr int scoreFromTt(int score, int ply) noexcept {
+    if (score >= MateBound) {
+        return score - ply;
+    }
+    if (score <= -MateBound) {
+        return score + ply;
+    }
+    return score;
+}
+
+constexpr char fileCharacter(int file) noexcept {
+    return static_cast<char>('a' + file);
+}
+
+constexpr char rankCharacter(int rank) noexcept {
+    return static_cast<char>('1' + rank);
+}
+
+inline std::string squareName(Square square) {
+    std::string name;
+    name.push_back(fileCharacter(fileOf(square)));
+    name.push_back(rankCharacter(rankOf(square)));
+    return name;
+}
+
+inline std::string moveName(Move move) {
+    std::string name = squareName(move.from()) + squareName(move.to());
+    if (move.isPromotion()) {
+        constexpr char symbols[4] = {'n', 'b', 'r', 'q'};
+        name.push_back(symbols[static_cast<int>(move.promotionType()) - static_cast<int>(Knight)]);
+    }
+    return name;
+}
+
+inline Square parseSquare(std::string_view text) {
+    if (text.size() < 2) {
+        return SquareNone;
+    }
+    const int file = text[0] - 'a';
+    const int rank = text[1] - '1';
+    if (file < 0 || file > 7 || rank < 0 || rank > 7) {
+        return SquareNone;
+    }
+    return makeSquare(file, rank);
+}
+
+struct ScoredMove {
+    Move move;
+    int score;
+};
+
+struct MoveList {
+    std::array<Move, MaxMoves> moves{};
+    int size = 0;
+
+    void add(Move move) noexcept {
+        if (size < MaxMoves) {
+            moves[static_cast<std::size_t>(size++)] = move;
+        }
+    }
+
+    bool contains(Move move) const noexcept {
+        for (int index = 0; index < size; ++index) {
+            if (moves[static_cast<std::size_t>(index)] == move) {
+                return true;
+            }
+        }
+        return false;
+    }
+};
+
+struct SearchScore {
+    int value = 0;
+    int bound = 0;
+    Move move = Move::none();
+};
+
+constexpr int mateDistance(int ply) noexcept {
+    return MateScore - ply;
+}
+
+constexpr int matedDistance(int ply) noexcept {
+    return -MateScore + ply;
+}
+
+constexpr bool isMateScore(int score) noexcept {
+    return score >= MateBound || score <= -MateBound;
+}
+
+}
+```
+
+## `bitboard.hpp`
+
+```cpp
+#pragma once
+
+#include "types.hpp"
+
+#include <array>
+
+namespace yace {
+
+constexpr Bitboard FileA = 0x0101010101010101ULL;
+constexpr Bitboard FileB = FileA << 1;
+constexpr Bitboard FileC = FileA << 2;
+constexpr Bitboard FileD = FileA << 3;
+constexpr Bitboard FileE = FileA << 4;
+constexpr Bitboard FileF = FileA << 5;
+constexpr Bitboard FileG = FileA << 6;
+constexpr Bitboard FileH = FileA << 7;
+constexpr Bitboard Rank1 = 0x00000000000000FFULL;
+constexpr Bitboard Rank2 = Rank1 << 8;
+constexpr Bitboard Rank3 = Rank1 << 16;
+constexpr Bitboard Rank4 = Rank1 << 24;
+constexpr Bitboard Rank5 = Rank1 << 32;
+constexpr Bitboard Rank6 = Rank1 << 40;
+constexpr Bitboard Rank7 = Rank1 << 48;
+constexpr Bitboard Rank8 = Rank1 << 56;
+
+constexpr std::array<Bitboard, 8> Files = {FileA, FileB, FileC, FileD, FileE, FileF, FileG, FileH};
+constexpr std::array<Bitboard, 8> Ranks = {Rank1, Rank2, Rank3, Rank4, Rank5, Rank6, Rank7, Rank8};
+
+constexpr Bitboard fileBitboard(int file) noexcept {
+    return Files[static_cast<std::size_t>(file)];
+}
+
+constexpr Bitboard rankBitboard(int rank) noexcept {
+    return Ranks[static_cast<std::size_t>(rank)];
+}
+
+struct MagicEntry {
+    Bitboard mask = 0;
+    Bitboard magic = 0;
+    int shift = 0;
+};
+
+namespace detail {
+
+struct AttackTables {
+    std::array<Bitboard, 64> knight{};
+    std::array<Bitboard, 64> king{};
+    std::array<std::array<Bitboard, 64>, 2> pawn{};
+    std::array<MagicEntry, 64> rookMagic{};
+    std::array<MagicEntry, 64> bishopMagic{};
+    std::array<std::array<Bitboard, 4096>, 64> rookAttacks{};
+    std::array<std::array<Bitboard, 512>, 64> bishopAttacks{};
+    std::array<std::array<Bitboard, 64>, 64> between{};
+    std::array<std::array<Bitboard, 64>, 64> line{};
+};
+
+AttackTables& attacks() noexcept;
+
+}
+
+void initializeBitboards();
+
+inline Bitboard knightAttacks(Square square) noexcept {
+    return detail::attacks().knight[static_cast<std::size_t>(square)];
+}
+
+inline Bitboard kingAttacks(Square square) noexcept {
+    return detail::attacks().king[static_cast<std::size_t>(square)];
+}
+
+inline Bitboard pawnAttacks(Color color, Square square) noexcept {
+    return detail::attacks().pawn[static_cast<std::size_t>(color)][static_cast<std::size_t>(square)];
+}
+
+inline Bitboard bishopAttacks(Square square, Bitboard occupancy) noexcept {
+    const MagicEntry& entry = detail::attacks().bishopMagic[static_cast<std::size_t>(square)];
+    const unsigned index = static_cast<unsigned>(
+        ((occupancy & entry.mask) * entry.magic) >> static_cast<unsigned>(entry.shift));
+    return detail::attacks().bishopAttacks[static_cast<std::size_t>(square)][index];
+}
+
+inline Bitboard rookAttacks(Square square, Bitboard occupancy) noexcept {
+    const MagicEntry& entry = detail::attacks().rookMagic[static_cast<std::size_t>(square)];
+    const unsigned index = static_cast<unsigned>(
+        ((occupancy & entry.mask) * entry.magic) >> static_cast<unsigned>(entry.shift));
+    return detail::attacks().rookAttacks[static_cast<std::size_t>(square)][index];
+}
+
+inline Bitboard queenAttacks(Square square, Bitboard occupancy) noexcept {
+    return bishopAttacks(square, occupancy) | rookAttacks(square, occupancy);
+}
+
+inline Bitboard betweenSquares(Square first, Square second) noexcept {
+    return detail::attacks().between[static_cast<std::size_t>(first)][static_cast<std::size_t>(second)];
+}
+
+inline Bitboard lineSquares(Square first, Square second) noexcept {
+    return detail::attacks().line[static_cast<std::size_t>(first)][static_cast<std::size_t>(second)];
+}
+
+inline bool aligned(Square first, Square second, Square third) noexcept {
+    return (lineSquares(first, second) & squareBit(third)) != 0;
+}
+
+inline bool multiple(Bitboard value) noexcept {
+    return (value & (value - 1)) != 0;
+}
+
+inline int popcount(Bitboard value) noexcept {
+    return std::popcount(value);
+}
+
+inline int leastSignificantBit(Bitboard value) noexcept {
+    return std::countr_zero(value);
+}
+
+inline Square popLeastSignificantBit(Bitboard& value) noexcept {
+    const Square square = static_cast<Square>(std::countr_zero(value));
+    value &= value - 1;
+    return square;
+}
+
+inline Bitboard shiftNorth(Bitboard value) noexcept {
+    return value << 8;
+}
+
+inline Bitboard shiftSouth(Bitboard value) noexcept {
+    return value >> 8;
+}
+
+inline Bitboard shiftEast(Bitboard value) noexcept {
+    return (value & ~FileH) << 1;
+}
+
+inline Bitboard shiftWest(Bitboard value) noexcept {
+    return (value & ~FileA) >> 1;
+}
+
+inline Bitboard shiftNorthEast(Bitboard value) noexcept {
+    return (value & ~FileH) << 9;
+}
+
+inline Bitboard shiftNorthWest(Bitboard value) noexcept {
+    return (value & ~FileA) << 7;
+}
+
+inline Bitboard shiftSouthEast(Bitboard value) noexcept {
+    return (value & ~FileH) >> 7;
+}
+
+inline Bitboard shiftSouthWest(Bitboard value) noexcept {
+    return (value & ~FileA) >> 9;
+}
+
+inline Bitboard shiftTowards(Color color, Bitboard value) noexcept {
+    return color == White ? shiftNorth(value) : shiftSouth(value);
+}
+
+inline Bitboard pawnAttacksFrom(Color color, Bitboard pawns) noexcept {
+    if (color == White) {
+        return shiftNorthWest(pawns) | shiftNorthEast(pawns);
+    }
+    return shiftSouthWest(pawns) | shiftSouthEast(pawns);
+}
+
+inline Bitboard passedPawnSpan(Color color, Square square) noexcept {
+    const Bitboard file = fileBitboard(fileOf(square));
+    const Bitboard adjacent = file | shiftEast(file) | shiftWest(file);
+    const int rank = rankOf(square);
+    Bitboard ranks = 0;
+    if (color == White) {
+        for (int current = rank + 1; current < 8; ++current) {
+            ranks |= rankBitboard(current);
+        }
+    } else {
+        for (int current = rank - 1; current >= 0; --current) {
+            ranks |= rankBitboard(current);
+        }
+    }
+    return adjacent & ranks;
+}
+
+}
+```
+
+## `bitboard.cpp`
+
+```cpp
+﻿#include "bitboard.hpp"
+
+#include <cassert>
+
+namespace yace {
+
+namespace {
+
+constexpr std::array<std::uint64_t, 64> RookMagics = {
+    0x0a8002c000108020ULL, 0x06c00049b0002001ULL, 0x0100200010090040ULL, 0x2480041000800801ULL,
+    0x0280028004000800ULL, 0x0900410008040022ULL, 0x0280020001001080ULL, 0x2880002041000080ULL,
+    0xa000800080400034ULL, 0x0004808020004000ULL, 0x2290802004801000ULL, 0x0411000d00100020ULL,
+    0x0402800800040080ULL, 0x000b000401004208ULL, 0x2409000100040200ULL, 0x0001002100004082ULL,
+    0x0022878001e24000ULL, 0x1090810021004010ULL, 0x0801030040200012ULL, 0x0500808008001000ULL,
+    0x0a08018014000880ULL, 0x8000808004000200ULL, 0x0201008080010200ULL, 0x0801020000441091ULL,
+    0x0000800080204005ULL, 0x1040200040100048ULL, 0x0000120200402082ULL, 0x0d14880480100080ULL,
+    0x0012040280080080ULL, 0x0100040080020080ULL, 0x9020010080800200ULL, 0x0813241200148449ULL,
+    0x0491604001800080ULL, 0x0100401000402001ULL, 0x4820010021001040ULL, 0x0400402202000812ULL,
+    0x0209009005000802ULL, 0x0810800601800400ULL, 0x4301083214000150ULL, 0x204026458e001401ULL,
+    0x0040204000808000ULL, 0x8001008040010020ULL, 0x8410820820420010ULL, 0x1003001000090020ULL,
+    0x0804040008008080ULL, 0x0012000810020004ULL, 0x1000100200040208ULL, 0x430000a044020001ULL,
+    0x0280009023410300ULL, 0x00e0100040002240ULL, 0x0000200100401700ULL, 0x2244100408008080ULL,
+    0x0008000400801980ULL, 0x0002000810040200ULL, 0x8010100228810400ULL, 0x2000009044210200ULL,
+    0x4080008040102101ULL, 0x0040002080411d01ULL, 0x2005524060000901ULL, 0x0502001008400422ULL,
+    0x489a000810200402ULL, 0x0001004400080a13ULL, 0x4000011008020084ULL, 0x0026002114058042ULL
+};
+
+constexpr std::array<std::uint64_t, 64> BishopMagics = {
+    0x89a1121896040240ULL, 0x2004844802002010ULL, 0x2068080051921000ULL, 0x62880a0220200808ULL,
+    0x0004042004000000ULL, 0x0100822020200011ULL, 0xc00444222012000aULL, 0x0028808801216001ULL,
+    0x0400492088408100ULL, 0x0201c401040c0084ULL, 0x00840800910a0010ULL, 0x0000082080240060ULL,
+    0x2000840504006000ULL, 0x30010c4108405004ULL, 0x1008005410080802ULL, 0x8144042209100900ULL,
+    0x0208081020014400ULL, 0x004800201208ca00ULL, 0x0f18140408012008ULL, 0x1004002802102001ULL,
+    0x0841000820080811ULL, 0x0040200200a42008ULL, 0x0000800054042000ULL, 0x88010400410c9000ULL,
+    0x0520040470104290ULL, 0x1004040051500081ULL, 0x2002081833080021ULL, 0x000400c00c010142ULL,
+    0x941408200c002000ULL, 0x0658810000806011ULL, 0x0188071040440a00ULL, 0x4800404002011c00ULL,
+    0x0104442040404200ULL, 0x0511080202091021ULL, 0x0004022401120400ULL, 0x80c0040400080120ULL,
+    0x8040010040820802ULL, 0x0480810700020090ULL, 0x0102008e00040242ULL, 0x0809005202050100ULL,
+    0x8002024220104080ULL, 0x0431008804142000ULL, 0x0019001802081400ULL, 0x0200014208040080ULL,
+    0x3308082008200100ULL, 0x041010500040c020ULL, 0x4012020c04210308ULL, 0x208220a202004080ULL,
+    0x0111040120082000ULL, 0x6803040141280a00ULL, 0x2101004202410000ULL, 0x8200000041108022ULL,
+    0x0000021082088000ULL, 0x0002410204010040ULL, 0x0040100400809000ULL, 0x0822088220820214ULL,
+    0x0040808090012004ULL, 0x00910224040218c9ULL, 0x0402814422015008ULL, 0x0090014004842410ULL,
+    0x0001000042304105ULL, 0x0010008830412a00ULL, 0x2520081090008908ULL, 0x40102000a0a60140ULL
+};
+
+constexpr int rookDirections[4][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+constexpr int bishopDirections[4][2] = {{1, 1}, {1, -1}, {-1, 1}, {-1, -1}};
+constexpr int knightOffsets[8][2] = {{1, 2}, {2, 1}, {2, -1}, {1, -2}, {-1, -2}, {-2, -1}, {-2, 1}, {-1, 2}};
+constexpr int kingOffsets[8][2] = {{1, 0}, {1, 1}, {0, 1}, {-1, 1}, {-1, 0}, {-1, -1}, {0, -1}, {1, -1}};
+
+Bitboard stepAttacks(Square square, const int offsets[8][2]) noexcept {
+    Bitboard result = 0;
+    const int originFile = fileOf(square);
+    const int originRank = rankOf(square);
+    for (int index = 0; index < 8; ++index) {
+        const int file = originFile + offsets[index][0];
+        const int rank = originRank + offsets[index][1];
+        if (file >= 0 && file < 8 && rank >= 0 && rank < 8) {
+            result |= squareBit(makeSquare(file, rank));
+        }
+    }
+    return result;
+}
+
+Bitboard rayAttacks(Square square, Bitboard occupancy, const int directions[4][2]) noexcept {
+    Bitboard result = 0;
+    const int originFile = fileOf(square);
+    const int originRank = rankOf(square);
+    for (int direction = 0; direction < 4; ++direction) {
+        int file = originFile + directions[direction][0];
+        int rank = originRank + directions[direction][1];
+        while (file >= 0 && file < 8 && rank >= 0 && rank < 8) {
+            const Square target = makeSquare(file, rank);
+            result |= squareBit(target);
+            if ((occupancy & squareBit(target)) != 0) {
+                break;
+            }
+            file += directions[direction][0];
+            rank += directions[direction][1];
+        }
+    }
+    return result;
+}
+
+Bitboard occupancyMask(Square square, const int directions[4][2]) noexcept {
+    Bitboard mask = 0;
+    const int originFile = fileOf(square);
+    const int originRank = rankOf(square);
+    for (int direction = 0; direction < 4; ++direction) {
+        int file = originFile + directions[direction][0];
+        int rank = originRank + directions[direction][1];
+        while (file >= 0 && file < 8 && rank >= 0 && rank < 8) {
+            mask |= squareBit(makeSquare(file, rank));
+            file += directions[direction][0];
+            rank += directions[direction][1];
+        }
+    }
+    Bitboard edges = 0;
+    if (originFile != 0) {
+        edges |= FileA;
+    }
+    if (originFile != 7) {
+        edges |= FileH;
+    }
+    if (originRank != 0) {
+        edges |= Rank1;
+    }
+    if (originRank != 7) {
+        edges |= Rank8;
+    }
+    return mask & ~edges;
+}
+
+void initializeMagic(std::array<MagicEntry, 64>& entries,
+                     std::array<std::array<Bitboard, 4096>, 64>& rookTable,
+                     std::array<std::array<Bitboard, 512>, 64>& bishopTable,
+                     bool rook) noexcept {
+    for (int squareIndex = 0; squareIndex < 64; ++squareIndex) {
+        const Square square = static_cast<Square>(squareIndex);
+        const auto& directions = rook ? rookDirections : bishopDirections;
+        MagicEntry& entry = entries[static_cast<std::size_t>(squareIndex)];
+        entry.mask = occupancyMask(square, directions);
+        entry.magic = rook ? RookMagics[static_cast<std::size_t>(squareIndex)]
+                           : BishopMagics[static_cast<std::size_t>(squareIndex)];
+        entry.shift = 64 - popcount(entry.mask);
+        const int combinationCount = 1 << popcount(entry.mask);
+        std::array<bool, 4096> used{};
+        std::array<Bitboard, 4096> reference{};
+        for (int combination = 0; combination < combinationCount; ++combination) {
+            Bitboard occupancy = 0;
+            Bitboard bits = entry.mask;
+            for (int bit = 0; bit < popcount(entry.mask); ++bit) {
+                if ((combination & (1 << bit)) != 0) {
+                    occupancy |= bits & (~bits + 1);
+                }
+                bits &= bits - 1;
+            }
+            const unsigned index = static_cast<unsigned>(
+                ((occupancy & entry.mask) * entry.magic) >> static_cast<unsigned>(entry.shift));
+            const Bitboard value = rayAttacks(square, occupancy, directions);
+            if (used[index] && reference[index] != value) {
+                std::abort();
+            }
+            used[index] = true;
+            reference[index] = value;
+            if (rook) {
+                rookTable[static_cast<std::size_t>(squareIndex)][index] = value;
+            } else {
+                bishopTable[static_cast<std::size_t>(squareIndex)][index] = value;
+            }
+        }
+    }
+}
+
+void initializeRays() noexcept {
+    for (int firstIndex = 0; firstIndex < 64; ++firstIndex) {
+        for (int secondIndex = 0; secondIndex < 64; ++secondIndex) {
+            const Square first = static_cast<Square>(firstIndex);
+            const Square second = static_cast<Square>(secondIndex);
+            const int firstFile = fileOf(first);
+            const int firstRank = rankOf(first);
+            const int secondFile = fileOf(second);
+            const int secondRank = rankOf(second);
+            const int fileStep = (secondFile > firstFile) - (secondFile < firstFile);
+            const int rankStep = (secondRank > firstRank) - (secondRank < firstRank);
+            if (first == second || (fileStep != 0 && rankStep != 0 && std::abs(secondFile - firstFile) != std::abs(secondRank - firstRank))) {
+                detail::attacks().between[static_cast<std::size_t>(firstIndex)][static_cast<std::size_t>(secondIndex)] = 0;
+                detail::attacks().line[static_cast<std::size_t>(firstIndex)][static_cast<std::size_t>(secondIndex)] = 0;
+                continue;
+            }
+            Bitboard between = 0;
+            int file = firstFile + fileStep;
+            int rank = firstRank + rankStep;
+            while (file != secondFile || rank != secondRank) {
+                between |= squareBit(makeSquare(file, rank));
+                file += fileStep;
+                rank += rankStep;
+            }
+            Bitboard line = 0;
+            int lineFile = firstFile;
+            int lineRank = firstRank;
+            while (lineFile - fileStep >= 0 && lineFile - fileStep < 8 && lineRank - rankStep >= 0 && lineRank - rankStep < 8) {
+                lineFile -= fileStep;
+                lineRank -= rankStep;
+            }
+            while (lineFile >= 0 && lineFile < 8 && lineRank >= 0 && lineRank < 8) {
+                line |= squareBit(makeSquare(lineFile, lineRank));
+                lineFile += fileStep;
+                lineRank += rankStep;
+            }
+            detail::attacks().between[static_cast<std::size_t>(firstIndex)][static_cast<std::size_t>(secondIndex)] = between;
+            detail::attacks().line[static_cast<std::size_t>(firstIndex)][static_cast<std::size_t>(secondIndex)] = line;
+        }
+    }
+}
+
+}
+
+namespace detail {
+
+AttackTables& attacks() noexcept {
+    static AttackTables tables;
+    return tables;
+}
+
+}
+
+void initializeBitboards() {
+    auto& tables = detail::attacks();
+    for (int squareIndex = 0; squareIndex < 64; ++squareIndex) {
+        const Square square = static_cast<Square>(squareIndex);
+        tables.knight[static_cast<std::size_t>(squareIndex)] = stepAttacks(square, knightOffsets);
+        tables.king[static_cast<std::size_t>(squareIndex)] = stepAttacks(square, kingOffsets);
+        for (int colorIndex = 0; colorIndex < 2; ++colorIndex) {
+            const Color color = static_cast<Color>(colorIndex);
+            const int rankOffset = color == White ? 1 : -1;
+            Bitboard pawns = 0;
+            const int file = fileOf(square);
+            const int rank = rankOf(square);
+            for (int deltaFile = -1; deltaFile <= 1; deltaFile += 2) {
+                const int targetFile = file + deltaFile;
+                const int targetRank = rank + rankOffset;
+                if (targetFile >= 0 && targetFile < 8 && targetRank >= 0 && targetRank < 8) {
+                    pawns |= squareBit(makeSquare(targetFile, targetRank));
+                }
+            }
+            tables.pawn[static_cast<std::size_t>(colorIndex)][static_cast<std::size_t>(squareIndex)] = pawns;
+        }
+    }
+    initializeMagic(tables.rookMagic, tables.rookAttacks, tables.bishopAttacks, true);
+    initializeMagic(tables.bishopMagic, tables.rookAttacks, tables.bishopAttacks, false);
+    initializeRays();
+}
+
+}
+```
+
+## `board.hpp`
+
+```cpp
+#pragma once
+
+#include "bitboard.hpp"
+#include "nnue.hpp"
+#include "types.hpp"
+
+#include <array>
+#include <string>
+#include <string_view>
+
+namespace yace {
+
+struct UndoInfo {
+    std::uint64_t key = 0;
+    std::uint8_t castling = 0;
+    Square epSquare = SquareNone;
+    int halfmoveClock = 0;
+    int fullmoveNumber = 1;
+    Move move = Move::none();
+    Piece moving = Empty;
+    Piece placed = Empty;
+    Piece captured = Empty;
+    Square capturedSquare = SquareNone;
+};
+
+class Board {
+public:
+    Board() noexcept;
+
+    Board(const Board&) = default;
+    Board& operator=(const Board&) = default;
+
+    void setStartPosition() noexcept;
+    bool setFen(std::string_view fen);
+    std::string fen() const;
+
+    void makeMove(Move move) noexcept;
+    void unmakeMove() noexcept;
+    void makeNullMove() noexcept;
+    void unmakeNullMove() noexcept;
+
+    [[nodiscard]] Piece pieceOn(Square square) const noexcept {
+        return board_[static_cast<std::size_t>(square)];
+    }
+
+    [[nodiscard]] Bitboard occupied() const noexcept {
+        return occupancy_;
+    }
+
+    [[nodiscard]] Bitboard pieces(Color color) const noexcept {
+        return colorOccupancy_[static_cast<std::size_t>(color)];
+    }
+
+    [[nodiscard]] Bitboard pieces(Color color, PieceType type) const noexcept {
+        return pieceOccupancy_[static_cast<std::size_t>(color)][static_cast<std::size_t>(type)];
+    }
+
+    [[nodiscard]] Bitboard pieces(PieceType type) const noexcept {
+        return pieceOccupancy_[0][static_cast<std::size_t>(type)]
+             | pieceOccupancy_[1][static_cast<std::size_t>(type)];
+    }
+
+    [[nodiscard]] Color sideToMove() const noexcept {
+        return side_;
+    }
+
+    [[nodiscard]] Square epSquare() const noexcept {
+        return epSquare_;
+    }
+
+    [[nodiscard]] int castlingRights() const noexcept {
+        return castling_;
+    }
+
+    [[nodiscard]] int halfmoveClock() const noexcept {
+        return halfmoveClock_;
+    }
+
+    [[nodiscard]] int fullmoveNumber() const noexcept {
+        return fullmoveNumber_;
+    }
+
+    [[nodiscard]] std::uint64_t key() const noexcept {
+        return key_;
+    }
+
+    [[nodiscard]] Square kingSquare(Color color) const noexcept {
+        return static_cast<Square>(leastSignificantBit(pieces(color, King)));
+    }
+
+    [[nodiscard]] int material(Color color) const noexcept {
+        return material_[static_cast<std::size_t>(color)];
+    }
+
+    [[nodiscard]] int materialDifference(Color perspective) const noexcept {
+        const int difference = material(White) - material(Black);
+        return perspective == White ? difference : -difference;
+    }
+
+    [[nodiscard]] int totalMaterial() const noexcept {
+        return material(White) + material(Black);
+    }
+
+    [[nodiscard]] int phase() const noexcept {
+        return phase_;
+    }
+
+    [[nodiscard]] bool hasQueen(Color color) const noexcept {
+        return pieces(color, Queen) != 0;
+    }
+
+    [[nodiscard]] bool hasNonPawnMaterial(Color color) const noexcept {
+        return (pieces(color, Knight) | pieces(color, Bishop)
+              | pieces(color, Rook) | pieces(color, Queen)) != 0;
+    }
+
+    [[nodiscard]] bool inCheck() const noexcept {
+        return inCheck(side_);
+    }
+
+    [[nodiscard]] bool inCheck(Color color) const noexcept {
+        return isSquareAttacked(kingSquare(color), opposite(color));
+    }
+
+    [[nodiscard]] bool isSquareAttacked(Square square, Color byColor) const noexcept;
+    [[nodiscard]] bool isLegal(Move move) const noexcept;
+    [[nodiscard]] bool givesCheck(Move move) const noexcept;
+
+    [[nodiscard]] int repetitionCount() const noexcept;
+    [[nodiscard]] bool isRepetition() const noexcept {
+        return repetitionCount() >= 2;
+    }
+    [[nodiscard]] bool isThreefoldRepetition() const noexcept {
+        return repetitionCount() >= 3;
+    }
+    [[nodiscard]] bool isFiftyMoveDraw() const noexcept {
+        return halfmoveClock_ >= 100;
+    }
+    [[nodiscard]] bool isInsufficientMaterial() const noexcept;
+
+    [[nodiscard]] nnue::State& nnueState() noexcept {
+        return nnueState_;
+    }
+
+    [[nodiscard]] const nnue::State& nnueState() const noexcept {
+        return nnueState_;
+    }
+
+    [[nodiscard]] int historyPly() const noexcept {
+        return undoCount_;
+    }
+
+private:
+    void clear() noexcept;
+    void addPiece(Piece piece, Square square) noexcept;
+    void removePiece(Square square) noexcept;
+    void clearCastlingForSquare(Square square) noexcept;
+    [[nodiscard]] bool attackedBy(Square square, Color byColor, Bitboard occupancy, Bitboard ignored) const noexcept;
+    [[nodiscard]] std::uint64_t computeKey() const noexcept;
+
+    std::array<Piece, 64> board_{};
+    std::array<std::array<Bitboard, 6>, 2> pieceOccupancy_{};
+    std::array<Bitboard, 2> colorOccupancy_{};
+    Bitboard occupancy_ = 0;
+    std::array<int, 2> material_{};
+    int phase_ = 0;
+    Color side_ = White;
+    int castling_ = CastlingNone;
+    Square epSquare_ = SquareNone;
+    int halfmoveClock_ = 0;
+    int fullmoveNumber_ = 1;
+    std::uint64_t key_ = 0;
+    std::array<UndoInfo, MaxGamePly + 8> undo_{};
+    int undoCount_ = 0;
+    std::array<std::uint64_t, MaxGamePly + 8> keyHistory_{};
+    int keyHistoryCount_ = 0;
+    nnue::State nnueState_{};
+};
+
+}
+```
+
+## `board.cpp`
+
+```cpp
+#include "board.hpp"
+
+#include <algorithm>
+#include <cassert>
+#include <cctype>
+#include <sstream>
+#include <string>
+
+namespace yace {
+
+namespace {
+
+struct ZobristTables {
+    std::array<std::array<std::uint64_t, 64>, 12> piece{};
+    std::array<std::uint64_t, 16> castling{};
+    std::array<std::uint64_t, 8> epFile{};
+    std::uint64_t side = 0;
+
+    ZobristTables() noexcept {
+        std::uint64_t state = 0x243f6a8885a308d3ULL;
+        auto next = [&state]() noexcept {
+            state += 0x9e3779b97f4a7c15ULL;
+            std::uint64_t value = state;
+            value = (value ^ (value >> 30)) * 0xbf58476d1ce4e5b9ULL;
+            value = (value ^ (value >> 27)) * 0x94d049bb133111ebULL;
+            return value ^ (value >> 31);
+        };
+        for (auto& piece : this->piece) {
+            for (std::uint64_t& value : piece) {
+                value = next();
+            }
+        }
+        for (std::uint64_t& value : castling) {
+            value = next();
+        }
+        for (std::uint64_t& value : epFile) {
+            value = next();
+        }
+        side = next();
+    }
+};
+
+const ZobristTables& zobrist() noexcept {
+    static const ZobristTables tables;
+    return tables;
+}
+
+}
+
+Board::Board() noexcept {
+    setStartPosition();
+}
+
+void Board::clear() noexcept {
+    board_.fill(Empty);
+    for (auto& colorPieces : pieceOccupancy_) {
+        colorPieces.fill(0);
+    }
+    colorOccupancy_.fill(0);
+    occupancy_ = 0;
+    material_.fill(0);
+    phase_ = 0;
+    side_ = White;
+    castling_ = CastlingNone;
+    epSquare_ = SquareNone;
+    halfmoveClock_ = 0;
+    fullmoveNumber_ = 1;
+    key_ = 0;
+    undoCount_ = 0;
+    keyHistoryCount_ = 0;
+    nnueState_.reset();
+}
+
+void Board::setStartPosition() noexcept {
+    static constexpr std::string_view StartFen = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+    setFen(StartFen);
+}
+
+bool Board::setFen(std::string_view fenText) {
+    clear();
+    std::istringstream stream{std::string(fenText)};
+    std::string placement;
+    std::string side;
+    std::string castling;
+    std::string ep;
+    int halfmove = 0;
+    int fullmove = 1;
+    if (!(stream >> placement >> side >> castling >> ep)) {
+        return false;
+    }
+    stream >> halfmove >> fullmove;
+
+    int rank = 7;
+    int file = 0;
+    for (char character : placement) {
+        if (character == '/') {
+            if (file != 8) {
+                return false;
+            }
+            --rank;
+            file = 0;
+            if (rank < 0) {
+                return false;
+            }
+            continue;
+        }
+        if (character >= '1' && character <= '8') {
+            file += character - '0';
+            if (file > 8) {
+                return false;
+            }
+            continue;
+        }
+        Piece piece = Empty;
+        switch (character) {
+        case 'P': piece = WhitePawn; break;
+        case 'N': piece = WhiteKnight; break;
+        case 'B': piece = WhiteBishop; break;
+        case 'R': piece = WhiteRook; break;
+        case 'Q': piece = WhiteQueen; break;
+        case 'K': piece = WhiteKing; break;
+        case 'p': piece = BlackPawn; break;
+        case 'n': piece = BlackKnight; break;
+        case 'b': piece = BlackBishop; break;
+        case 'r': piece = BlackRook; break;
+        case 'q': piece = BlackQueen; break;
+        case 'k': piece = BlackKing; break;
+        default: return false;
+        }
+        if (file >= 8 || rank < 0) {
+            return false;
+        }
+        addPiece(piece, makeSquare(file, rank));
+        ++file;
+    }
+    if (rank != 0 || file != 8) {
+        return false;
+    }
+    if (side == "w") {
+        side_ = White;
+    } else if (side == "b") {
+        side_ = Black;
+    } else {
+        return false;
+    }
+    for (char character : castling) {
+        switch (character) {
+        case 'K': castling_ |= WhiteKingSide; break;
+        case 'Q': castling_ |= WhiteQueenSide; break;
+        case 'k': castling_ |= BlackKingSide; break;
+        case 'q': castling_ |= BlackQueenSide; break;
+        case '-': break;
+        default: return false;
+        }
+    }
+    if (ep.size() == 2) {
+        const Square square = parseSquare(ep);
+        if (square == SquareNone) {
+            return false;
+        }
+        epSquare_ = square;
+    } else if (ep != "-") {
+        return false;
+    }
+    halfmoveClock_ = std::max(0, halfmove);
+    fullmoveNumber_ = std::max(1, fullmove);
+    key_ = computeKey();
+    keyHistory_[static_cast<std::size_t>(keyHistoryCount_++)] = key_;
+    nnueState_.refresh(*this);
+    return true;
+}
+
+std::string Board::fen() const {
+    std::string result;
+    for (int rank = 7; rank >= 0; --rank) {
+        int empty = 0;
+        for (int file = 0; file < 8; ++file) {
+            const Piece piece = board_[static_cast<std::size_t>(makeSquare(file, rank))];
+            if (piece == Empty) {
+                ++empty;
+                continue;
+            }
+            if (empty != 0) {
+                result.push_back(static_cast<char>('0' + empty));
+                empty = 0;
+            }
+            constexpr char symbols[12] = {'P', 'N', 'B', 'R', 'Q', 'K', 'p', 'n', 'b', 'r', 'q', 'k'};
+            result.push_back(symbols[static_cast<int>(piece)]);
+        }
+        if (empty != 0) {
+            result.push_back(static_cast<char>('0' + empty));
+        }
+        if (rank != 0) {
+            result.push_back('/');
+        }
+    }
+    result.push_back(' ');
+    result.push_back(side_ == White ? 'w' : 'b');
+    result.push_back(' ');
+    if (castling_ == CastlingNone) {
+        result.push_back('-');
+    } else {
+        if ((castling_ & WhiteKingSide) != 0) result.push_back('K');
+        if ((castling_ & WhiteQueenSide) != 0) result.push_back('Q');
+        if ((castling_ & BlackKingSide) != 0) result.push_back('k');
+        if ((castling_ & BlackQueenSide) != 0) result.push_back('q');
+    }
+    result.push_back(' ');
+    if (epSquare_ == SquareNone) {
+        result.push_back('-');
+    } else {
+        result += squareName(epSquare_);
+    }
+    result += ' ' + std::to_string(halfmoveClock_) + ' ' + std::to_string(fullmoveNumber_);
+    return result;
+}
+
+void Board::addPiece(Piece piece, Square square) noexcept {
+    const std::size_t index = static_cast<std::size_t>(square);
+    board_[index] = piece;
+    const Bitboard bit = squareBit(square);
+    const Color color = colorOf(piece);
+    const PieceType type = typeOf(piece);
+    pieceOccupancy_[static_cast<std::size_t>(color)][static_cast<std::size_t>(type)] |= bit;
+    colorOccupancy_[static_cast<std::size_t>(color)] |= bit;
+    occupancy_ |= bit;
+    material_[static_cast<std::size_t>(color)] += pieceValue(type);
+    phase_ += piecePhase(type);
+    key_ ^= zobrist().piece[static_cast<std::size_t>(piece)][index];
+}
+
+void Board::removePiece(Square square) noexcept {
+    const std::size_t index = static_cast<std::size_t>(square);
+    const Piece piece = board_[index];
+    if (piece == Empty) {
+        return;
+    }
+    board_[index] = Empty;
+    const Bitboard bit = squareBit(square);
+    const Color color = colorOf(piece);
+    const PieceType type = typeOf(piece);
+    pieceOccupancy_[static_cast<std::size_t>(color)][static_cast<std::size_t>(type)] &= ~bit;
+    colorOccupancy_[static_cast<std::size_t>(color)] &= ~bit;
+    occupancy_ &= ~bit;
+    material_[static_cast<std::size_t>(color)] -= pieceValue(type);
+    phase_ -= piecePhase(type);
+    key_ ^= zobrist().piece[static_cast<std::size_t>(piece)][index];
+}
+
+void Board::clearCastlingForSquare(Square square) noexcept {
+    switch (square) {
+    case a1: castling_ &= ~WhiteQueenSide; break;
+    case h1: castling_ &= ~WhiteKingSide; break;
+    case a8: castling_ &= ~BlackQueenSide; break;
+    case h8: castling_ &= ~BlackKingSide; break;
+    default: break;
+    }
+}
+
+void Board::makeMove(Move move) noexcept {
+    UndoInfo undo;
+    undo.key = key_;
+    undo.castling = static_cast<std::uint8_t>(castling_);
+    undo.epSquare = epSquare_;
+    undo.halfmoveClock = halfmoveClock_;
+    undo.fullmoveNumber = fullmoveNumber_;
+    undo.move = move;
+    undo.moving = pieceOn(move.from());
+    undo.placed = undo.moving;
+    undo.captured = Empty;
+    undo.capturedSquare = SquareNone;
+
+    const Color us = side_;
+    const Color them = opposite(us);
+    const int oldCastling = castling_;
+    const Square oldEp = epSquare_;
+    const bool isEnPassant = move.flag() == EnPassantCapture;
+    const bool isCastle = move.isCastle();
+    Square capturedSquare = move.to();
+    if (isEnPassant) {
+        capturedSquare = static_cast<Square>(static_cast<int>(move.to()) + (us == White ? -8 : 8));
+        undo.captured = makePiece(them, Pawn);
+    } else if (move.isCapture()) {
+        undo.captured = pieceOn(capturedSquare);
+    }
+    undo.capturedSquare = undo.captured == Empty ? SquareNone : capturedSquare;
+
+    key_ ^= zobrist().castling[static_cast<std::size_t>(oldCastling)];
+    if (oldEp != SquareNone) {
+        key_ ^= zobrist().epFile[static_cast<std::size_t>(fileOf(oldEp))];
+    }
+
+    removePiece(move.from());
+    if (undo.captured != Empty) {
+        removePiece(capturedSquare);
+    }
+
+    if (isCastle) {
+        const Square rookFrom = move.flag() == KingCastle
+            ? static_cast<Square>(relativeSquare(us, h1))
+            : static_cast<Square>(relativeSquare(us, a1));
+        const Square rookTo = move.flag() == KingCastle
+            ? static_cast<Square>(relativeSquare(us, f1))
+            : static_cast<Square>(relativeSquare(us, d1));
+        removePiece(rookFrom);
+        addPiece(makePiece(us, Rook), rookTo);
+    }
+
+    Piece placed = undo.moving;
+    if (move.isPromotion()) {
+        placed = makePiece(us, move.promotionType());
+    }
+    addPiece(placed, move.to());
+    undo.placed = placed;
+
+    if (undo.moving == makePiece(us, King)) {
+        castling_ &= ~(static_cast<int>(kingSideRight(us)) | static_cast<int>(queenSideRight(us)));
+    } else if (undo.moving == makePiece(us, Rook)) {
+        clearCastlingForSquare(move.from());
+    }
+    if (undo.captured == makePiece(them, Rook)) {
+        clearCastlingForSquare(capturedSquare);
+    }
+
+    epSquare_ = SquareNone;
+    if (move.isDoublePush()) {
+        epSquare_ = static_cast<Square>(static_cast<int>(move.to()) + (us == White ? -8 : 8));
+    }
+
+    const bool resetsClock = typeOf(undo.moving) == Pawn || undo.captured != Empty;
+    halfmoveClock_ = resetsClock ? 0 : halfmoveClock_ + 1;
+    if (us == Black) {
+        ++fullmoveNumber_;
+    }
+    side_ = them;
+
+    key_ ^= zobrist().castling[static_cast<std::size_t>(castling_)];
+    if (epSquare_ != SquareNone) {
+        key_ ^= zobrist().epFile[static_cast<std::size_t>(fileOf(epSquare_))];
+    }
+    key_ ^= zobrist().side;
+
+    if (undoCount_ < static_cast<int>(undo_.size())) {
+        undo_[static_cast<std::size_t>(undoCount_++)] = undo;
+    }
+    if (keyHistoryCount_ < static_cast<int>(keyHistory_.size())) {
+        keyHistory_[static_cast<std::size_t>(keyHistoryCount_++)] = key_;
+    }
+
+    nnue::Delta delta;
+    delta.removeFeature(undo.moving, move.from());
+    delta.addFeature(placed, move.to());
+    if (undo.captured != Empty) {
+        delta.removeFeature(undo.captured, capturedSquare);
+    }
+    if (isCastle) {
+        const Square rookFrom = move.flag() == KingCastle
+            ? static_cast<Square>(relativeSquare(us, h1))
+            : static_cast<Square>(relativeSquare(us, a1));
+        const Square rookTo = move.flag() == KingCastle
+            ? static_cast<Square>(relativeSquare(us, f1))
+            : static_cast<Square>(relativeSquare(us, d1));
+        delta.removeFeature(makePiece(us, Rook), rookFrom);
+        delta.addFeature(makePiece(us, Rook), rookTo);
+    }
+    nnueState_.push(delta);
+}
+
+void Board::unmakeMove() noexcept {
+    if (undoCount_ <= 0) {
+        return;
+    }
+    const UndoInfo undo = undo_[static_cast<std::size_t>(--undoCount_)];
+    const Color us = opposite(side_);
+    if (!undo.move.isNone()) {
+        removePiece(undo.move.to());
+        addPiece(undo.moving, undo.move.from());
+        if (undo.captured != Empty) {
+            addPiece(undo.captured, undo.capturedSquare);
+        }
+        if (undo.move.isCastle()) {
+            const Square rookFrom = undo.move.flag() == KingCastle
+                ? static_cast<Square>(relativeSquare(us, h1))
+                : static_cast<Square>(relativeSquare(us, a1));
+            const Square rookTo = undo.move.flag() == KingCastle
+                ? static_cast<Square>(relativeSquare(us, f1))
+                : static_cast<Square>(relativeSquare(us, d1));
+            removePiece(rookTo);
+            addPiece(makePiece(us, Rook), rookFrom);
+        }
+    }
+    key_ = undo.key;
+    castling_ = undo.castling;
+    epSquare_ = undo.epSquare;
+    halfmoveClock_ = undo.halfmoveClock;
+    fullmoveNumber_ = undo.fullmoveNumber;
+    side_ = opposite(side_);
+    if (keyHistoryCount_ > 1) {
+        --keyHistoryCount_;
+    }
+    nnueState_.pop();
+}
+
+void Board::makeNullMove() noexcept {
+    UndoInfo undo;
+    undo.key = key_;
+    undo.castling = static_cast<std::uint8_t>(castling_);
+    undo.epSquare = epSquare_;
+    undo.halfmoveClock = halfmoveClock_;
+    undo.fullmoveNumber = fullmoveNumber_;
+    undo.move = Move::none();
+    undo.moving = Empty;
+    undo.placed = Empty;
+    undo.captured = Empty;
+    undo.capturedSquare = SquareNone;
+
+    key_ ^= zobrist().side;
+    if (epSquare_ != SquareNone) {
+        key_ ^= zobrist().epFile[static_cast<std::size_t>(fileOf(epSquare_))];
+    }
+    epSquare_ = SquareNone;
+    ++halfmoveClock_;
+    if (side_ == Black) {
+        ++fullmoveNumber_;
+    }
+    side_ = opposite(side_);
+
+    if (undoCount_ < static_cast<int>(undo_.size())) {
+        undo_[static_cast<std::size_t>(undoCount_++)] = undo;
+    }
+    if (keyHistoryCount_ < static_cast<int>(keyHistory_.size())) {
+        keyHistory_[static_cast<std::size_t>(keyHistoryCount_++)] = key_;
+    }
+    nnueState_.push(nnue::Delta{});
+}
+
+void Board::unmakeNullMove() noexcept {
+    if (undoCount_ <= 0) {
+        return;
+    }
+    const UndoInfo undo = undo_[static_cast<std::size_t>(--undoCount_)];
+    key_ = undo.key;
+    castling_ = undo.castling;
+    epSquare_ = undo.epSquare;
+    halfmoveClock_ = undo.halfmoveClock;
+    fullmoveNumber_ = undo.fullmoveNumber;
+    side_ = opposite(side_);
+    if (keyHistoryCount_ > 1) {
+        --keyHistoryCount_;
+    }
+    nnueState_.pop();
+}
+
+bool Board::attackedBy(Square square, Color byColor, Bitboard occupancy, Bitboard ignored) const noexcept {
+    const std::size_t colorIndex = static_cast<std::size_t>(byColor);
+    if ((pawnAttacks(opposite(byColor), square) & pieceOccupancy_[colorIndex][static_cast<std::size_t>(Pawn)] & ~ignored) != 0) {
+        return true;
+    }
+    if ((knightAttacks(square) & pieceOccupancy_[colorIndex][static_cast<std::size_t>(Knight)] & ~ignored) != 0) {
+        return true;
+    }
+    if ((kingAttacks(square) & pieceOccupancy_[colorIndex][static_cast<std::size_t>(King)] & ~ignored) != 0) {
+        return true;
+    }
+    const Bitboard diagonal = pieceOccupancy_[colorIndex][static_cast<std::size_t>(Bishop)]
+                            | pieceOccupancy_[colorIndex][static_cast<std::size_t>(Queen)];
+    if ((bishopAttacks(square, occupancy) & diagonal & ~ignored) != 0) {
+        return true;
+    }
+    const Bitboard straight = pieceOccupancy_[colorIndex][static_cast<std::size_t>(Rook)]
+                            | pieceOccupancy_[colorIndex][static_cast<std::size_t>(Queen)];
+    return (rookAttacks(square, occupancy) & straight & ~ignored) != 0;
+}
+
+bool Board::isSquareAttacked(Square square, Color byColor) const noexcept {
+    return attackedBy(square, byColor, occupancy_, 0);
+}
+
+bool Board::isLegal(Move move) const noexcept {
+    if (move.isNone() || !isValidSquare(move.from()) || !isValidSquare(move.to())) {
+        return false;
+    }
+    const Piece moving = pieceOn(move.from());
+    if (moving == Empty || colorOf(moving) != side_) {
+        return false;
+    }
+    if (move.isCastle()) {
+        if (inCheck()) {
+            return false;
+        }
+        if (move.flag() == KingCastle) {
+            if ((castling_ & kingSideRight(side_)) == 0) {
+                return false;
+            }
+            if (pieceOn(move.to()) != Empty) {
+                return false;
+            }
+            const Square first = static_cast<Square>(relativeSquare(side_, f1));
+            const Square second = static_cast<Square>(relativeSquare(side_, g1));
+            const Bitboard occupancy = occupancy_ & ~squareBit(move.from());
+            const Bitboard ignored = 0;
+            return !attackedBy(first, opposite(side_), occupancy, ignored)
+                && !attackedBy(second, opposite(side_), occupancy, ignored);
+        }
+        if ((castling_ & queenSideRight(side_)) == 0) {
+            return false;
+        }
+        if (pieceOn(move.to()) != Empty) {
+            return false;
+        }
+        const Square first = static_cast<Square>(relativeSquare(side_, d1));
+        const Square second = static_cast<Square>(relativeSquare(side_, c1));
+        const Bitboard occupancy = occupancy_ & ~squareBit(move.from());
+        return !attackedBy(first, opposite(side_), occupancy, 0)
+            && !attackedBy(second, opposite(side_), occupancy, 0);
+    }
+
+    const bool isEnPassant = move.flag() == EnPassantCapture;
+    Square capturedSquare = move.to();
+    Bitboard ignored = 0;
+    if (isEnPassant) {
+        capturedSquare = static_cast<Square>(static_cast<int>(move.to()) + (side_ == White ? -8 : 8));
+    }
+    if (move.isCapture()) {
+        ignored = squareBit(capturedSquare);
+    }
+    const Square king = typeOf(moving) == King ? move.to() : kingSquare(side_);
+    Bitboard occupancy = occupancy_;
+    occupancy &= ~squareBit(move.from());
+    occupancy &= ~squareBit(capturedSquare);
+    occupancy |= squareBit(move.to());
+    return !attackedBy(king, opposite(side_), occupancy, ignored);
+}
+
+bool Board::givesCheck(Move move) const noexcept {
+    const Color us = side_;
+    const Color them = opposite(us);
+    const Square enemyKing = kingSquare(them);
+    const Square from = move.from();
+    const Square to = move.to();
+    const Piece moving = pieceOn(from);
+    if (moving == Empty) {
+        return false;
+    }
+    const bool isEnPassant = move.flag() == EnPassantCapture;
+    const Square capturedSquare = isEnPassant
+        ? static_cast<Square>(static_cast<int>(to) + (us == White ? -8 : 8))
+        : to;
+    const Bitboard fromBit = squareBit(from);
+    const Bitboard toBit = squareBit(to);
+    const Bitboard capturedBit = move.isCapture() ? squareBit(capturedSquare) : 0;
+    Bitboard occupancy = occupancy_;
+    occupancy &= ~fromBit;
+    occupancy &= ~capturedBit;
+    occupancy |= toBit;
+
+    Bitboard ownPawns = pieces(us, Pawn);
+    Bitboard ownKnights = pieces(us, Knight);
+    Bitboard ownBishops = pieces(us, Bishop);
+    Bitboard ownRooks = pieces(us, Rook);
+    Bitboard ownQueens = pieces(us, Queen);
+    Bitboard ownKing = pieces(us, King);
+    Bitboard* target = nullptr;
+    const PieceType movingType = typeOf(moving);
+    switch (movingType) {
+    case Pawn: target = &ownPawns; break;
+    case Knight: target = &ownKnights; break;
+    case Bishop: target = &ownBishops; break;
+    case Rook: target = &ownRooks; break;
+    case Queen: target = &ownQueens; break;
+    case King: target = &ownKing; break;
+    default: break;
+    }
+    if (target != nullptr) {
+        *target &= ~fromBit;
+    }
+    PieceType placedType = movingType;
+    if (move.isPromotion()) {
+        placedType = move.promotionType();
+    }
+    switch (placedType) {
+    case Pawn: ownPawns |= toBit; break;
+    case Knight: ownKnights |= toBit; break;
+    case Bishop: ownBishops |= toBit; break;
+    case Rook: ownRooks |= toBit; break;
+    case Queen: ownQueens |= toBit; break;
+    case King: ownKing |= toBit; break;
+    default: break;
+    }
+    if (move.isCastle()) {
+        const Square rookFrom = move.flag() == KingCastle
+            ? static_cast<Square>(relativeSquare(us, h1))
+            : static_cast<Square>(relativeSquare(us, a1));
+        const Square rookTo = move.flag() == KingCastle
+            ? static_cast<Square>(relativeSquare(us, f1))
+            : static_cast<Square>(relativeSquare(us, d1));
+        ownRooks &= ~squareBit(rookFrom);
+        ownRooks |= squareBit(rookTo);
+    }
+
+    const Bitboard kingBit = squareBit(enemyKing);
+    if (placedType == Pawn && (pawnAttacks(us, to) & kingBit) != 0) {
+        return true;
+    }
+    if (placedType == Knight && (knightAttacks(to) & kingBit) != 0) {
+        return true;
+    }
+    if (placedType == Bishop && (bishopAttacks(to, occupancy) & kingBit) != 0) {
+        return true;
+    }
+    if (placedType == Rook && (rookAttacks(to, occupancy) & kingBit) != 0) {
+        return true;
+    }
+    if (placedType == Queen && (queenAttacks(to, occupancy) & kingBit) != 0) {
+        return true;
+    }
+    if ((bishopAttacks(enemyKing, occupancy) & (ownBishops | ownQueens)) != 0) {
+        return true;
+    }
+    return (rookAttacks(enemyKing, occupancy) & (ownRooks | ownQueens)) != 0;
+}
+
+int Board::repetitionCount() const noexcept {
+    if (keyHistoryCount_ <= 1) {
+        return keyHistoryCount_;
+    }
+    int count = 1;
+    const int limit = std::min(halfmoveClock_, keyHistoryCount_ - 1);
+    for (int back = 2; back <= limit; back += 2) {
+        if (keyHistory_[static_cast<std::size_t>(keyHistoryCount_ - 1 - back)] == key_) {
+            ++count;
+        }
+    }
+    return count;
+}
+
+bool Board::isInsufficientMaterial() const noexcept {
+    if ((pieces(Pawn) | pieces(Rook) | pieces(Queen)) != 0) {
+        return false;
+    }
+    const int knights = popcount(pieces(Knight));
+    const int bishops = popcount(pieces(Bishop));
+    if (knights + bishops <= 1) {
+        return true;
+    }
+    if (knights == 0) {
+        constexpr Bitboard LightSquares = 0x55aa55aa55aa55aaULL;
+        const Bitboard bishopSquares = pieces(Bishop);
+        return (bishopSquares & LightSquares) == 0 || (bishopSquares & ~LightSquares) == 0;
+    }
+    return false;
+}
+
+std::uint64_t Board::computeKey() const noexcept {
+    std::uint64_t key = 0;
+    for (int index = 0; index < 64; ++index) {
+        const Piece piece = board_[static_cast<std::size_t>(index)];
+        if (piece != Empty) {
+            key ^= zobrist().piece[static_cast<std::size_t>(piece)][static_cast<std::size_t>(index)];
+        }
+    }
+    key ^= zobrist().castling[static_cast<std::size_t>(castling_)];
+    if (epSquare_ != SquareNone) {
+        key ^= zobrist().epFile[static_cast<std::size_t>(fileOf(epSquare_))];
+    }
+    if (side_ == Black) {
+        key ^= zobrist().side;
+    }
+    return key;
+}
+
+}
+```
+
+## `movegen.hpp`
+
+```cpp
+#pragma once
+
+#include "board.hpp"
+#include "types.hpp"
+
+namespace yace::movegen {
+
+int generatePseudoLegal(const Board& board, MoveList& list) noexcept;
+int generateLegal(const Board& board, MoveList& list) noexcept;
+int generateCaptures(const Board& board, MoveList& list) noexcept;
+bool hasLegalMove(const Board& board) noexcept;
+
+}
+```
+
+## `movegen.cpp`
+
+```cpp
+#include "movegen.hpp"
+
+namespace yace::movegen {
+
+namespace {
+
+void addPromotions(MoveList& list, Square from, Square to, bool capture) noexcept {
+    const MoveFlag base = capture ? CapturePromoteKnight : PromoteKnight;
+    list.add(Move::create(from, to, base));
+    list.add(Move::create(from, to, static_cast<MoveFlag>(static_cast<int>(base) + 1)));
+    list.add(Move::create(from, to, static_cast<MoveFlag>(static_cast<int>(base) + 2)));
+    list.add(Move::create(from, to, static_cast<MoveFlag>(static_cast<int>(base) + 3)));
+}
+
+void generatePawnMoves(const Board& board, MoveList& list, bool capturesOnly) noexcept {
+    const Color color = board.sideToMove();
+    const Color enemy = opposite(color);
+    const Bitboard pawns = board.pieces(color, Pawn);
+    const Bitboard empty = ~board.occupied();
+    const Bitboard enemies = board.pieces(enemy);
+    const int direction = color == White ? 8 : -8;
+    const int startRank = color == White ? 1 : 6;
+    const int promotionRank = color == White ? 6 : 1;
+
+    Bitboard remaining = pawns;
+    while (remaining != 0) {
+        const Square from = popLeastSignificantBit(remaining);
+        const int fromRank = rankOf(from);
+        const Square oneStep = static_cast<Square>(static_cast<int>(from) + direction);
+        if (isValidSquare(oneStep) && (empty & squareBit(oneStep)) != 0) {
+            if (fromRank == promotionRank) {
+                addPromotions(list, from, oneStep, false);
+            } else if (!capturesOnly) {
+                list.add(Move::create(from, oneStep, QuietMove));
+                if (fromRank == startRank) {
+                    const Square twoStep = static_cast<Square>(static_cast<int>(from) + direction * 2);
+                    if ((empty & squareBit(twoStep)) != 0) {
+                        list.add(Move::create(from, twoStep, DoublePawnPush));
+                    }
+                }
+            }
+        }
+        Bitboard attacks = pawnAttacks(color, from) & enemies;
+        while (attacks != 0) {
+            const Square to = popLeastSignificantBit(attacks);
+            if (fromRank == promotionRank) {
+                addPromotions(list, from, to, true);
+            } else {
+                list.add(Move::create(from, to, CaptureMove));
+            }
+        }
+        const Square ep = board.epSquare();
+        if (ep != SquareNone && (pawnAttacks(color, from) & squareBit(ep)) != 0) {
+            const Square capturedPawnSquare = static_cast<Square>(static_cast<int>(ep) - direction);
+            if ((board.pieces(enemy, Pawn) & squareBit(capturedPawnSquare)) != 0) {
+                list.add(Move::create(from, ep, EnPassantCapture));
+            }
+        }
+    }
+}
+
+void generateKnightMoves(const Board& board, MoveList& list, bool capturesOnly) noexcept {
+    const Color color = board.sideToMove();
+    const Bitboard own = board.pieces(color);
+    const Bitboard enemies = board.pieces(opposite(color));
+    Bitboard knights = board.pieces(color, Knight);
+    while (knights != 0) {
+        const Square from = popLeastSignificantBit(knights);
+        Bitboard targets = knightAttacks(from) & ~own;
+        if (capturesOnly) {
+            targets &= enemies;
+        }
+        while (targets != 0) {
+            const Square to = popLeastSignificantBit(targets);
+            list.add(Move::create(from, to, (enemies & squareBit(to)) != 0 ? CaptureMove : QuietMove));
+        }
+    }
+}
+
+template<PieceType SliderType>
+void generateSliderMoves(const Board& board, MoveList& list, bool capturesOnly) noexcept {
+    const Color color = board.sideToMove();
+    const Bitboard own = board.pieces(color);
+    const Bitboard enemies = board.pieces(opposite(color));
+    Bitboard pieces = board.pieces(color, SliderType);
+    while (pieces != 0) {
+        const Square from = popLeastSignificantBit(pieces);
+        Bitboard targets = 0;
+        if constexpr (SliderType == Bishop) {
+            targets = bishopAttacks(from, board.occupied());
+        } else if constexpr (SliderType == Rook) {
+            targets = rookAttacks(from, board.occupied());
+        } else {
+            targets = queenAttacks(from, board.occupied());
+        }
+        targets &= ~own;
+        if (capturesOnly) {
+            targets &= enemies;
+        }
+        while (targets != 0) {
+            const Square to = popLeastSignificantBit(targets);
+            list.add(Move::create(from, to, (enemies & squareBit(to)) != 0 ? CaptureMove : QuietMove));
+        }
+    }
+}
+
+void generateKingMoves(const Board& board, MoveList& list, bool capturesOnly) noexcept {
+    const Color color = board.sideToMove();
+    const Bitboard own = board.pieces(color);
+    const Bitboard enemies = board.pieces(opposite(color));
+    const Square from = board.kingSquare(color);
+    Bitboard targets = kingAttacks(from) & ~own;
+    if (capturesOnly) {
+        targets &= enemies;
+    }
+    while (targets != 0) {
+        const Square to = popLeastSignificantBit(targets);
+        list.add(Move::create(from, to, (enemies & squareBit(to)) != 0 ? CaptureMove : QuietMove));
+    }
+    if (capturesOnly) {
+        return;
+    }
+    if ((board.castlingRights() & kingSideRight(color)) != 0) {
+        const Square rookFrom = static_cast<Square>(relativeSquare(color, h1));
+        const Square first = static_cast<Square>(relativeSquare(color, f1));
+        const Square second = static_cast<Square>(relativeSquare(color, g1));
+        if (board.pieceOn(rookFrom) == makePiece(color, Rook)
+            && board.pieceOn(first) == Empty && board.pieceOn(second) == Empty) {
+            list.add(Move::create(from, second, KingCastle));
+        }
+    }
+    if ((board.castlingRights() & queenSideRight(color)) != 0) {
+        const Square rookFrom = static_cast<Square>(relativeSquare(color, a1));
+        const Square first = static_cast<Square>(relativeSquare(color, d1));
+        const Square second = static_cast<Square>(relativeSquare(color, c1));
+        const Square third = static_cast<Square>(relativeSquare(color, b1));
+        if (board.pieceOn(rookFrom) == makePiece(color, Rook)
+            && board.pieceOn(first) == Empty && board.pieceOn(second) == Empty
+            && board.pieceOn(third) == Empty) {
+            list.add(Move::create(from, second, QueenCastle));
+        }
+    }
+}
+
+}
+
+int generatePseudoLegal(const Board& board, MoveList& list) noexcept {
+    const int start = list.size;
+    generatePawnMoves(board, list, false);
+    generateKnightMoves(board, list, false);
+    generateSliderMoves<Bishop>(board, list, false);
+    generateSliderMoves<Rook>(board, list, false);
+    generateSliderMoves<Queen>(board, list, false);
+    generateKingMoves(board, list, false);
+    return list.size - start;
+}
+
+int generateCaptures(const Board& board, MoveList& list) noexcept {
+    const int start = list.size;
+    generatePawnMoves(board, list, true);
+    generateKnightMoves(board, list, true);
+    generateSliderMoves<Bishop>(board, list, true);
+    generateSliderMoves<Rook>(board, list, true);
+    generateSliderMoves<Queen>(board, list, true);
+    generateKingMoves(board, list, true);
+    return list.size - start;
+}
+
+int generateLegal(const Board& board, MoveList& list) noexcept {
+    const int start = list.size;
+    generatePseudoLegal(board, list);
+    int write = start;
+    for (int read = start; read < list.size; ++read) {
+        const Move move = list.moves[static_cast<std::size_t>(read)];
+        if (board.isLegal(move)) {
+            list.moves[static_cast<std::size_t>(write++)] = move;
+        }
+    }
+    list.size = write;
+    return write - start;
+}
+
+bool hasLegalMove(const Board& board) noexcept {
+    MoveList list;
+    generatePseudoLegal(board, list);
+    for (int index = 0; index < list.size; ++index) {
+        if (board.isLegal(list.moves[static_cast<std::size_t>(index)])) {
+            return true;
+        }
+    }
+    return false;
+}
+
+}
+```
+
+## `nnue.hpp`
+
+```cpp
+#pragma once
+
+#include "types.hpp"
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <vector>
+
+namespace yace {
+
+class Board;
+
+namespace nnue {
+
+constexpr int InputSize = 768;
+constexpr int HiddenSize = 512;
+constexpr int OutputSize = 1;
+constexpr int Qa = 255;
+constexpr int Qb = 64;
+constexpr int Scale = 400;
+constexpr std::size_t NetworkSize = static_cast<std::size_t>(InputSize) * HiddenSize * sizeof(std::int16_t)
+                                   + HiddenSize * sizeof(std::int16_t)
+                                   + 2 * HiddenSize * sizeof(std::int16_t)
+                                   + sizeof(std::int16_t);
+
+struct Network {
+    std::array<std::int16_t, InputSize * HiddenSize> featureWeights;
+    std::array<std::int16_t, HiddenSize> featureBias;
+    std::array<std::int16_t, HiddenSize * 2> outputWeights;
+    std::int16_t outputBias;
+};
+
+static_assert(sizeof(Network) == NetworkSize);
+
+struct AccPair {
+    std::uint16_t white;
+    std::uint16_t black;
+};
+
+struct Delta {
+    std::array<AccPair, 4> added{};
+    std::array<AccPair, 4> removed{};
+    int addedCount = 0;
+    int removedCount = 0;
+
+    void addFeature(Piece piece, Square square) noexcept;
+    void removeFeature(Piece piece, Square square) noexcept;
+};
+
+struct alignas(64) Accumulator {
+    std::array<std::int16_t, HiddenSize> white{};
+    std::array<std::int16_t, HiddenSize> black{};
+    bool ready = false;
+};
+
+class State {
+public:
+    State() : stack_(MaxGamePly + 8) {}
+
+    void refresh(const Board& board) noexcept;
+    void push(const Delta& delta) noexcept;
+    void pop() noexcept;
+    void reset() noexcept;
+
+    const Accumulator& current() const noexcept {
+        return stack_[static_cast<std::size_t>(index_)];
+    }
+
+    int evaluate(Color sideToMove) const noexcept;
+
+private:
+    std::vector<Accumulator> stack_;
+    int index_ = 0;
+};
+
+bool usesEmbeddedNetwork() noexcept;
+int evaluateForBoard(const Board& board) noexcept;
+
+}
+
+}
+```
+
+## `nnue.cpp`
+
+```cpp
+#include "nnue.hpp"
+
+#include "board.hpp"
+
+#ifdef USE_EMBEDDED_NET
+#include "incbin.h"
+INCBIN(EmbeddedNet, "yace.nnue");
+#endif
+
+#if defined(__AVX2__)
+#include <immintrin.h>
+#endif
+
+#include <algorithm>
+#include <cassert>
+#include <cstring>
+#include <limits>
+#include <utility>
+
+namespace yace::nnue {
+
+namespace {
+
+constexpr std::array<int, 6> FallbackMaterial = {100, 320, 330, 500, 900, 0};
+
+Network makeFallbackNetwork() {
+    Network network{};
+    std::uint32_t state = 0x9e3779b9U;
+    for (std::int16_t& weight : network.featureWeights) {
+        state = state * 1664525U + 1013904223U;
+        weight = static_cast<std::int16_t>((state >> 24) % 9) - 4;
+    }
+    for (std::int16_t& bias : network.featureBias) {
+        state = state * 1664525U + 1013904223U;
+        bias = static_cast<std::int16_t>((state >> 24) % 17) - 8;
+    }
+    for (std::int16_t& weight : network.outputWeights) {
+        state = state * 1664525U + 1013904223U;
+        weight = static_cast<std::int16_t>((state >> 24) % 33) - 16;
+    }
+    network.outputBias = 0;
+    return network;
+}
+
+const Network& activeNetwork() {
+#ifdef USE_EMBEDDED_NET
+    static const Network* embedded = []() -> const Network* {
+        if (gEmbeddedNetSize >= NetworkSize) {
+            return reinterpret_cast<const Network*>(gEmbeddedNetData);
+        }
+        return nullptr;
+    }();
+    if (embedded != nullptr) {
+        return *embedded;
+    }
+#endif
+    static const Network fallback = makeFallbackNetwork();
+    return fallback;
+}
+
+const int16_t* featureRow(const Network& network, int index) noexcept {
+    return network.featureWeights.data() + static_cast<std::size_t>(index) * HiddenSize;
+}
+
+int fallbackPieceSquare(PieceType type, Square square, Color color) noexcept {
+    const int relativeRank = color == White ? rankOf(square) : 7 - rankOf(square);
+    const int file = fileOf(square);
+    const int distanceFromCenter = std::abs(file * 2 - 7) + std::abs(relativeRank * 2 - 7);
+    int bonus = (14 - distanceFromCenter) * 2;
+    if (type == Pawn) {
+        bonus = relativeRank * 7 + (file >= 2 && file <= 5 ? 8 : 0);
+    } else if (type == King) {
+        bonus = relativeRank <= 1 ? 12 - std::abs(file * 2 - 6) : -relativeRank * 3;
+    }
+    return bonus;
+}
+
+int evaluateFallback(const Board& board) noexcept {
+    int evaluation = 0;
+    for (int index = 0; index < 64; ++index) {
+        const Square square = static_cast<Square>(index);
+        const Piece piece = board.pieceOn(square);
+        if (piece == Empty) {
+            continue;
+        }
+        const Color color = colorOf(piece);
+        const PieceType type = typeOf(piece);
+        const int sign = color == White ? 1 : -1;
+        evaluation += sign * (FallbackMaterial[static_cast<int>(type)]
+                              + fallbackPieceSquare(type, square, color));
+    }
+    evaluation += board.sideToMove() == White ? 12 : -12;
+    return board.sideToMove() == White ? evaluation : -evaluation;
+}
+
+#if !defined(__AVX2__)
+std::int64_t dotProductScalar(const std::int16_t* values, const std::int16_t* weights) noexcept {
+    std::int64_t sum = 0;
+    for (int index = 0; index < HiddenSize; ++index) {
+        const std::int32_t value = std::clamp(static_cast<std::int32_t>(values[index]), 0, Qa);
+        sum += static_cast<std::int64_t>(value * value) * weights[index];
+    }
+    return sum;
+}
+#endif
+
+std::int64_t dotProduct(const std::int16_t* values, const std::int16_t* weights) noexcept {
+#if defined(__AVX2__)
+    const __m256i zero = _mm256_setzero_si256();
+    const __m256i low = _mm256_setzero_si256();
+    const __m256i high = _mm256_set1_epi16(Qa);
+    __m256i sums = zero;
+    for (int index = 0; index < HiddenSize; index += 16) {
+        const __m256i accumulator = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(values + index));
+        const __m256i weightVector = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(weights + index));
+        const __m256i clamped = _mm256_min_epi16(_mm256_max_epi16(accumulator, low), high);
+        const __m256i product = _mm256_mullo_epi16(clamped, weightVector);
+        sums = _mm256_add_epi32(sums, _mm256_madd_epi16(product, clamped));
+    }
+    std::array<std::int32_t, 8> lanes{};
+    _mm256_storeu_si256(reinterpret_cast<__m256i*>(lanes.data()), sums);
+    std::int64_t total = 0;
+    for (std::int32_t lane : lanes) {
+        total += lane;
+    }
+    return total;
+#else
+    return dotProductScalar(values, weights);
+#endif
+}
+
+void addRow(std::array<std::int16_t, HiddenSize>& accumulator, const std::int16_t* row) noexcept {
+#if defined(__AVX2__)
+    for (int index = 0; index < HiddenSize; index += 16) {
+        __m256i value = _mm256_load_si256(reinterpret_cast<__m256i*>(accumulator.data() + index));
+        const __m256i addition = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(row + index));
+        value = _mm256_adds_epi16(value, addition);
+        _mm256_store_si256(reinterpret_cast<__m256i*>(accumulator.data() + index), value);
+    }
+#else
+    for (int index = 0; index < HiddenSize; ++index) {
+        const std::int32_t value = static_cast<std::int32_t>(accumulator[static_cast<std::size_t>(index)]) + row[index];
+        accumulator[static_cast<std::size_t>(index)] = static_cast<std::int16_t>(
+            std::clamp(value, static_cast<std::int32_t>(std::numeric_limits<std::int16_t>::min()),
+                       static_cast<std::int32_t>(std::numeric_limits<std::int16_t>::max())));
+    }
+#endif
+}
+
+void subtractRow(std::array<std::int16_t, HiddenSize>& accumulator, const std::int16_t* row) noexcept {
+#if defined(__AVX2__)
+    for (int index = 0; index < HiddenSize; index += 16) {
+        __m256i value = _mm256_load_si256(reinterpret_cast<__m256i*>(accumulator.data() + index));
+        const __m256i subtraction = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(row + index));
+        value = _mm256_subs_epi16(value, subtraction);
+        _mm256_store_si256(reinterpret_cast<__m256i*>(accumulator.data() + index), value);
+    }
+#else
+    for (int index = 0; index < HiddenSize; ++index) {
+        const std::int32_t value = static_cast<std::int32_t>(accumulator[static_cast<std::size_t>(index)]) - row[index];
+        accumulator[static_cast<std::size_t>(index)] = static_cast<std::int16_t>(
+            std::clamp(value, static_cast<std::int32_t>(std::numeric_limits<std::int16_t>::min()),
+                       static_cast<std::int32_t>(std::numeric_limits<std::int16_t>::max())));
+    }
+#endif
+}
+
+AccPair indices(Piece piece, Square square) noexcept {
+    const int base = static_cast<int>(typeOf(piece));
+    const int color = static_cast<int>(colorOf(piece));
+    const int white = color * 384 + base * 64 + static_cast<int>(square);
+    const int black = (color ^ 1) * 384 + base * 64 + (static_cast<int>(square) ^ 56);
+    return {static_cast<std::uint16_t>(white), static_cast<std::uint16_t>(black)};
+}
+
+}
+
+bool usesEmbeddedNetwork() noexcept {
+#ifdef USE_EMBEDDED_NET
+    return gEmbeddedNetSize >= NetworkSize;
+#else
+    return false;
+#endif
+}
+
+void Delta::addFeature(Piece piece, Square square) noexcept {
+    if (addedCount < static_cast<int>(added.size())) {
+        added[static_cast<std::size_t>(addedCount++)] = indices(piece, square);
+    }
+}
+
+void Delta::removeFeature(Piece piece, Square square) noexcept {
+    if (removedCount < static_cast<int>(removed.size())) {
+        removed[static_cast<std::size_t>(removedCount++)] = indices(piece, square);
+    }
+}
+
+void State::refresh(const Board& board) noexcept {
+    const Network& network = activeNetwork();
+    stack_[0].white = network.featureBias;
+    stack_[0].black = network.featureBias;
+    stack_[0].ready = true;
+    for (int index = 0; index < 64; ++index) {
+        const Square square = static_cast<Square>(index);
+        const Piece piece = board.pieceOn(square);
+        if (piece == Empty) {
+            continue;
+        }
+        const AccPair features = indices(piece, square);
+        addRow(stack_[0].white, featureRow(network, features.white));
+        addRow(stack_[0].black, featureRow(network, features.black));
+    }
+    index_ = 0;
+}
+
+void State::push(const Delta& delta) noexcept {
+    if (index_ + 1 >= static_cast<int>(stack_.size())) {
+        return;
+    }
+    const Network& network = activeNetwork();
+    Accumulator& target = stack_[static_cast<std::size_t>(index_ + 1)];
+    const Accumulator& source = stack_[static_cast<std::size_t>(index_)];
+    target = source;
+    for (int index = 0; index < delta.addedCount; ++index) {
+        const AccPair features = delta.added[static_cast<std::size_t>(index)];
+        addRow(target.white, featureRow(network, features.white));
+        addRow(target.black, featureRow(network, features.black));
+    }
+    for (int index = 0; index < delta.removedCount; ++index) {
+        const AccPair features = delta.removed[static_cast<std::size_t>(index)];
+        subtractRow(target.white, featureRow(network, features.white));
+        subtractRow(target.black, featureRow(network, features.black));
+    }
+    target.ready = true;
+    ++index_;
+}
+
+void State::pop() noexcept {
+    if (index_ > 0) {
+        --index_;
+    }
+}
+
+void State::reset() noexcept {
+    index_ = 0;
+    stack_[0].ready = false;
+}
+
+int State::evaluate(Color sideToMove) const noexcept {
+    if (!usesEmbeddedNetwork()) {
+        return 0;
+    }
+    const Network& network = activeNetwork();
+    const Accumulator& accumulator = current();
+    const std::int16_t* us = sideToMove == White ? accumulator.white.data() : accumulator.black.data();
+    const std::int16_t* them = sideToMove == White ? accumulator.black.data() : accumulator.white.data();
+    const std::int64_t raw = dotProduct(us, network.outputWeights.data())
+                           + dotProduct(them, network.outputWeights.data() + HiddenSize);
+    const std::int64_t biased = raw + static_cast<std::int64_t>(network.outputBias) * Qa;
+    return static_cast<int>((biased * Scale) / (static_cast<std::int64_t>(Qa) * Qa * Qb));
+}
+
+}
+
+namespace yace::nnue {
+
+int evaluateForBoard(const Board& board) noexcept {
+    if (!usesEmbeddedNetwork()) {
+        return evaluateFallback(board);
+    }
+    return board.nnueState().evaluate(board.sideToMove());
+}
+
+}
+```
+
+## `search.hpp`
+
+```cpp
+#pragma once
+
+#include "board.hpp"
+#include "types.hpp"
+
+#include <atomic>
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace yace {
+
+struct SearchLimits {
+    int depth = MaxSearchPly;
+    std::uint64_t nodes = 0;
+    std::int64_t movetimeMilliseconds = 0;
+    std::int64_t whiteTimeMilliseconds = 0;
+    std::int64_t blackTimeMilliseconds = 0;
+    std::int64_t whiteIncrementMilliseconds = 0;
+    std::int64_t blackIncrementMilliseconds = 0;
+    int movesToGo = 0;
+    bool infinite = false;
+};
+
+struct SearchSettings {
+    int threads = 1;
+    int hashMegabytes = 128;
+    int contempt = 85;
+    int aggression = 160;
+    int sacrificeBias = 100;
+};
+
+struct SearchResult {
+    Move bestMove = Move::none();
+    int score = 0;
+    int depth = 0;
+    std::uint64_t nodes = 0;
+    bool completed = false;
+};
+
+struct TranspositionEntry {
+    std::atomic<std::uint64_t> key{0};
+    std::atomic<std::uint64_t> data{0};
+};
+
+static_assert(sizeof(TranspositionEntry) == 16);
+
+struct TranspositionProbe {
+    bool hit = false;
+    int score = 0;
+    int evaluation = 0;
+    int depth = 0;
+    int bound = 0;
+    int generation = 0;
+    Move move = Move::none();
+};
+
+class TranspositionTable {
+public:
+    TranspositionTable();
+
+    void resize(std::size_t megabytes);
+    void clear();
+    void newSearch();
+    [[nodiscard]] TranspositionProbe probe(std::uint64_t key) const;
+    void store(std::uint64_t key, Move move, int score, int evaluation, int depth, int bound);
+    [[nodiscard]] int hashfull() const;
+
+private:
+    std::unique_ptr<TranspositionEntry[]> entries_;
+    std::size_t count_ = 0;
+    std::size_t mask_ = 0;
+    std::uint8_t generation_ = 0;
+};
+
+class SearchManager {
+public:
+    SearchManager();
+
+    SearchResult search(const Board& root, const SearchLimits& limits, const SearchSettings& settings);
+    void stop() noexcept;
+    void clearTable();
+    void resizeTable(std::size_t megabytes);
+    void setInfoSink(std::function<void(const std::string&)> sink);
+    [[nodiscard]] std::uint64_t nodes() const noexcept;
+
+private:
+    friend class SearchWorker;
+
+    bool shouldStop() noexcept;
+    void addNodes(std::uint64_t count) noexcept;
+    void publish(const std::string& text);
+    void prepareTiming(const Board& root, const SearchLimits& limits);
+
+    TranspositionTable table_;
+    std::atomic<bool> stop_{false};
+    std::atomic<std::uint64_t> nodes_{0};
+    std::function<void(const std::string&)> infoSink_;
+    SearchLimits limits_{};
+    std::chrono::steady_clock::time_point startTime_{};
+    std::chrono::steady_clock::time_point softDeadline_{};
+    std::chrono::steady_clock::time_point hardDeadline_{};
+    bool softDeadlineActive_ = false;
+    bool hardDeadlineActive_ = false;
+    int hashMegabytes_ = 128;
+};
+
+}
+```
+
+## `search.cpp`
+
+```cpp
+﻿#include "search.hpp"
+
+#include "movegen.hpp"
+#include "nnue.hpp"
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <iomanip>
+#include <limits>
+#include <sstream>
+#include <string>
+#include <thread>
+#include <utility>
+
+namespace yace {
+
+namespace {
+
+constexpr int BoundUpper = 1;
+constexpr int BoundLower = 2;
+constexpr int BoundExact = 3;
+constexpr int MaxHistory = 16384;
+
+std::int16_t narrowScore(int value) noexcept {
+    return static_cast<std::int16_t>(std::clamp(value, -32000, 32000));
+}
+
+std::uint64_t packEntryData(Move move, int score, int evaluation, int depth, int bound, int generation) noexcept {
+    std::uint64_t data = move.raw();
+    data |= static_cast<std::uint64_t>(static_cast<std::uint16_t>(narrowScore(score))) << 16;
+    data |= static_cast<std::uint64_t>(static_cast<std::uint16_t>(narrowScore(evaluation))) << 32;
+    data |= static_cast<std::uint64_t>(std::clamp(depth, 0, 255)) << 48;
+    data |= static_cast<std::uint64_t>(std::clamp(bound, 0, 3)) << 56;
+    data |= static_cast<std::uint64_t>(generation & 63) << 58;
+    return data;
+}
+
+int unpackScore(std::uint64_t data) noexcept {
+    return static_cast<std::int16_t>((data >> 16) & 0xffff);
+}
+
+int unpackEvaluation(std::uint64_t data) noexcept {
+    return static_cast<std::int16_t>((data >> 32) & 0xffff);
+}
+
+int unpackDepth(std::uint64_t data) noexcept {
+    return static_cast<int>((data >> 48) & 0xff);
+}
+
+int unpackBound(std::uint64_t data) noexcept {
+    return static_cast<int>((data >> 56) & 3);
+}
+
+int unpackGeneration(std::uint64_t data) noexcept {
+    return static_cast<int>((data >> 58) & 63);
+}
+
+std::string scoreText(int score) {
+    if (score >= MateBound) {
+        return "mate " + std::to_string((MateScore - score + 1) / 2);
+    }
+    if (score <= -MateBound) {
+        return "mate " + std::to_string(-(MateScore + score + 1) / 2);
+    }
+    return "cp " + std::to_string(score);
+}
+
+}
+
+TranspositionTable::TranspositionTable() {
+    resize(1);
+}
+
+void TranspositionTable::resize(std::size_t megabytes) {
+    const std::size_t bytes = std::max<std::size_t>(1, megabytes) * 1024 * 1024;
+    std::size_t requested = std::max<std::size_t>(1, bytes / sizeof(TranspositionEntry));
+    std::size_t count = 1;
+    while (count <= requested / 2 && count < (std::size_t{1} << 26)) {
+        count <<= 1;
+    }
+    count_ = count;
+    mask_ = count_ - 1;
+    entries_ = std::make_unique<TranspositionEntry[]>(count_);
+    generation_ = 0;
+}
+
+void TranspositionTable::clear() {
+    for (std::size_t index = 0; index < count_; ++index) {
+        entries_[index].key.store(0, std::memory_order_relaxed);
+        entries_[index].data.store(0, std::memory_order_relaxed);
+    }
+    generation_ = 0;
+}
+
+void TranspositionTable::newSearch() {
+    generation_ = static_cast<std::uint8_t>((generation_ + 1) & 63);
+}
+
+TranspositionProbe TranspositionTable::probe(std::uint64_t key) const {
+    TranspositionProbe result;
+    if (count_ == 0) {
+        return result;
+    }
+    const TranspositionEntry& entry = entries_[key & mask_];
+    const std::uint64_t storedKey = entry.key.load(std::memory_order_relaxed);
+    if (storedKey == 0 || storedKey != key) {
+        return result;
+    }
+    const std::uint64_t data = entry.data.load(std::memory_order_relaxed);
+    result.hit = true;
+    result.move = Move(static_cast<std::uint16_t>(data & 0xffff));
+    result.score = unpackScore(data);
+    result.evaluation = unpackEvaluation(data);
+    result.depth = unpackDepth(data);
+    result.bound = unpackBound(data);
+    result.generation = unpackGeneration(data);
+    return result;
+}
+
+void TranspositionTable::store(std::uint64_t key, Move move, int score, int evaluation, int depth, int bound) {
+    if (count_ == 0) {
+        return;
+    }
+    TranspositionEntry& entry = entries_[key & mask_];
+    const std::uint64_t oldKey = entry.key.load(std::memory_order_relaxed);
+    const std::uint64_t oldData = entry.data.load(std::memory_order_relaxed);
+    if (oldKey != 0 && oldKey != key) {
+        const int oldDepth = unpackDepth(oldData);
+        const int oldGeneration = unpackGeneration(oldData);
+        if (oldGeneration == generation_ && depth + 2 < oldDepth) {
+            return;
+        }
+    }
+    const std::uint64_t data = packEntryData(move, score, evaluation, depth, bound, generation_);
+    entry.data.store(data, std::memory_order_relaxed);
+    entry.key.store(key, std::memory_order_relaxed);
+}
+
+int TranspositionTable::hashfull() const {
+    if (count_ == 0) {
+        return 0;
+    }
+    const std::size_t sample = std::min<std::size_t>(count_, 1000);
+    int occupied = 0;
+    for (std::size_t index = 0; index < sample; ++index) {
+        const std::uint64_t data = entries_[index].data.load(std::memory_order_relaxed);
+        if (unpackGeneration(data) == generation_ && unpackDepth(data) > 0) {
+            ++occupied;
+        }
+    }
+    return occupied * 1000 / static_cast<int>(sample);
+}
+
+class SearchWorker {
+public:
+    SearchWorker(SearchManager& manager, const Board& root, const SearchSettings& settings,
+                 const SearchLimits& limits, int id, bool main)
+        : manager_(manager),
+          board_(root),
+          settings_(settings),
+          limits_(limits),
+          id_(id),
+          main_(main),
+          rootColor_(root.sideToMove()),
+          rootMaterial_(root.materialDifference(rootColor_)),
+          rootHadQueen_(root.hasQueen(root.sideToMove())) {
+        history_.fill({});
+        captureHistory_.fill({});
+        killers_.fill(std::array<Move, 2>{Move::none(), Move::none()});
+        counterMoves_.fill({});
+        continuationHistory_.fill(0);
+        rootMoves_.fill(Move::none());
+        moveStack_.fill(Move::none());
+        staticEvaluations_.fill(NoScore);
+        rootPv_.fill(Move::none());
+        pvLength_.fill(0);
+        for (auto& line : pvTable_) {
+            line.fill(Move::none());
+        }
+    }
+
+    SearchResult run();
+
+private:
+    int negamax(int depth, int alpha, int beta, int ply, bool isPv, bool cutNode);
+    int quiescence(int alpha, int beta, int ply);
+    int rootSearch(int depth, int alpha, int beta);
+    int evaluate();
+    int aggressiveBonus(int evaluationFromRoot);
+    int kingDangerForRoot(int& attackedZoneSquares) const;
+    int pawnStormForRoot() const;
+    int openLineBonusForRoot() const;
+    int complexityForRoot() const;
+    int effectiveContempt() const;
+    int drawValue() const;
+    int searchDepthLimit() const;
+    bool targetInEnemyKingZone(Move move) const;
+    bool seeAtLeast(Move move, int threshold) const;
+    int seeValue(Move move) const;
+    Bitboard attackersTo(Square square, Color color, Bitboard occupancy, Bitboard ignored) const;
+    int leastValuableAttacker(Bitboard attackers, Color color, Square& square, PieceType& type) const;
+    void scoreMoves(std::array<ScoredMove, MaxMoves>& moves, int& count, Move ttMove, int ply);
+    void updateQuietHistory(Color side, Move move, int bonus);
+    void updateCaptureHistory(Color side, Move move, PieceType captured, int bonus);
+    int& continuationEntry(Piece piece, Square to, Piece previousPiece, Square previousTo);
+    void updateContinuation(Piece piece, Square to, Piece previousPiece, Square previousTo, int bonus);
+    void checkLimits();
+    void reportIteration(int depth, int score, int elapsedMilliseconds, bool mainWorker);
+    void buildPrincipalVariation(Move bestMove);
+    void orderRootMoves(Move ttMove);
+    void addNode();
+
+    SearchManager& manager_;
+    Board board_;
+    SearchSettings settings_;
+    SearchLimits limits_;
+    int id_ = 0;
+    bool main_ = false;
+    Color rootColor_ = White;
+    int rootMaterial_ = 0;
+    bool rootHadQueen_ = false;
+
+    std::uint64_t localNodes_ = 0;
+    int selectiveDepth_ = 0;
+    int completedDepth_ = 0;
+    int bestScore_ = -Infinity;
+    Move bestMove_ = Move::none();
+    Move currentBestMove_ = Move::none();
+    bool stopped_ = false;
+
+    std::array<Move, MaxMoves> rootMoves_{};
+    int rootCount_ = 0;
+
+    std::array<std::array<std::array<int, 64>, 64>, 2> history_{};
+    std::array<std::array<std::array<int, 6>, 64>, 2> captureHistory_{};
+    std::array<std::array<Move, 2>, MaxSearchPly + 8> killers_{};
+    std::array<std::array<std::array<Move, 64>, 64>, 2> counterMoves_{};
+    std::array<int, 12 * 64 * 12 * 64> continuationHistory_{};
+    std::array<Move, MaxSearchPly + 8> moveStack_{};
+    std::array<int, MaxSearchPly + 8> staticEvaluations_{};
+    std::array<std::array<Move, MaxPvLength>, MaxPvLength> pvTable_{};
+    std::array<int, MaxPvLength> pvLength_{};
+    std::array<Move, MaxPvLength> rootPv_{};
+    int rootPvLength_ = 0;
+};
+
+void SearchWorker::addNode() {
+    ++localNodes_;
+    if ((localNodes_ & 1023) == 0) {
+        manager_.addNodes(1024);
+        if (manager_.shouldStop()) {
+            stopped_ = true;
+        }
+    }
+}
+
+void SearchWorker::checkLimits() {
+    if (manager_.stop_.load(std::memory_order_relaxed)) {
+        stopped_ = true;
+    }
+}
+
+int SearchWorker::searchDepthLimit() const {
+    return std::clamp(limits_.depth, 1, MaxSearchPly - 8);
+}
+
+void SearchWorker::orderRootMoves(Move ttMove) {
+    std::array<ScoredMove, MaxMoves> scored{};
+    for (int index = 0; index < rootCount_; ++index) {
+        const Move move = rootMoves_[static_cast<std::size_t>(index)];
+        int score = 0;
+        if (move == ttMove) {
+            score = 1'000'000;
+        } else if (move.isCapture()) {
+            const Piece victim = board_.pieceOn(move.to());
+            score = 500'000 + (victim == Empty ? 100 : pieceValue(typeOf(victim)));
+        } else if (move.isPromotion()) {
+            score = 600'000 + pieceValue(move.promotionType());
+        } else {
+            score = history_[static_cast<std::size_t>(rootColor_)][move.from()][move.to()];
+            if (targetInEnemyKingZone(move)) {
+                score += 2'000;
+            }
+        }
+        scored[static_cast<std::size_t>(index)] = {move, score};
+    }
+    std::stable_sort(scored.begin(), scored.begin() + rootCount_,
+                     [](const ScoredMove& first, const ScoredMove& second) {
+                         return first.score > second.score;
+                     });
+    for (int index = 0; index < rootCount_; ++index) {
+        rootMoves_[static_cast<std::size_t>(index)] = scored[static_cast<std::size_t>(index)].move;
+    }
+}
+
+void SearchWorker::updateQuietHistory(Color side, Move move, int bonus) {
+    int& entry = history_[static_cast<std::size_t>(side)][move.from()][move.to()];
+    entry += bonus - entry * std::abs(bonus) / MaxHistory;
+    entry = std::clamp(entry, -MaxHistory, MaxHistory);
+}
+
+void SearchWorker::updateCaptureHistory(Color side, Move move, PieceType captured, int bonus) {
+    int& entry = captureHistory_[static_cast<std::size_t>(side)][move.to()][static_cast<std::size_t>(captured)];
+    entry += bonus - entry * std::abs(bonus) / MaxHistory;
+    entry = std::clamp(entry, -MaxHistory, MaxHistory);
+}
+
+int& SearchWorker::continuationEntry(Piece piece, Square to, Piece previousPiece, Square previousTo) {
+    const std::size_t index = ((static_cast<std::size_t>(piece) * 64 + static_cast<std::size_t>(to)) * 12
+                             + static_cast<std::size_t>(previousPiece)) * 64
+                            + static_cast<std::size_t>(previousTo);
+    return continuationHistory_[index];
+}
+
+void SearchWorker::updateContinuation(Piece piece, Square to, Piece previousPiece, Square previousTo, int bonus) {
+    if (!isPiece(piece) || !isPiece(previousPiece)) {
+        return;
+    }
+    int& entry = continuationEntry(piece, to, previousPiece, previousTo);
+    entry += bonus - entry * std::abs(bonus) / MaxHistory;
+    entry = std::clamp(entry, -MaxHistory, MaxHistory);
+}
+
+void SearchWorker::reportIteration(int depth, int score, int elapsedMilliseconds, bool mainWorker) {
+    if (!mainWorker) {
+        return;
+    }
+    const std::uint64_t nodes = std::max<std::uint64_t>(1, manager_.nodes() + (localNodes_ & 1023));
+    const std::uint64_t nps = nodes * 1000 / static_cast<std::uint64_t>(std::max(1, elapsedMilliseconds));
+    std::ostringstream stream;
+    stream << "info depth " << depth
+           << " seldepth " << std::max(depth, selectiveDepth_)
+           << " score " << scoreText(score)
+           << " nodes " << nodes
+           << " nps " << nps
+           << " hashfull " << manager_.table_.hashfull()
+           << " time " << elapsedMilliseconds
+           << " pv";
+    for (int index = 0; index < pvLength_[0]; ++index) {
+        const Move move = pvTable_[0][static_cast<std::size_t>(index)];
+        if (move.isNone()) {
+            break;
+        }
+        stream << ' ' << moveName(move);
+    }
+    manager_.publish(stream.str());
+}
+
+void SearchWorker::buildPrincipalVariation(Move bestMove) {
+    pvTable_[0][0] = bestMove;
+    pvLength_[0] = std::max(1, rootPvLength_);
+    for (int index = 0; index < rootPvLength_; ++index) {
+        pvTable_[0][static_cast<std::size_t>(index)] = rootPv_[static_cast<std::size_t>(index)];
+    }
+    pvTable_[0][0] = bestMove;
+}
+
+SearchResult SearchWorker::run() {
+    MoveList legal;
+    movegen::generateLegal(board_, legal);
+    rootCount_ = legal.size;
+    for (int index = 0; index < rootCount_; ++index) {
+        rootMoves_[static_cast<std::size_t>(index)] = legal.moves[static_cast<std::size_t>(index)];
+    }
+    if (rootCount_ == 0) {
+        SearchResult result;
+        result.score = board_.inCheck() ? matedDistance(0) : -effectiveContempt();
+        result.completed = true;
+        result.nodes = manager_.nodes();
+        if (main_) {
+            manager_.stop_.store(true, std::memory_order_relaxed);
+        }
+        return result;
+    }
+    if (id_ > 0 && rootCount_ > 1) {
+        std::rotate(rootMoves_.begin(), rootMoves_.begin() + (id_ % rootCount_), rootMoves_.begin() + rootCount_);
+    }
+    orderRootMoves(manager_.table_.probe(board_.key()).move);
+    bestMove_ = rootMoves_[0];
+    currentBestMove_ = bestMove_;
+
+    const int maxDepth = searchDepthLimit();
+    int previousScore = 0;
+    for (int depth = 1; depth <= maxDepth; ++depth) {
+        if (manager_.stop_.load(std::memory_order_relaxed) || stopped_) {
+            break;
+        }
+        orderRootMoves(manager_.table_.probe(board_.key()).move);
+        int alpha = -Infinity;
+        int beta = Infinity;
+        int window = 18;
+        if (depth >= 4) {
+            alpha = std::max(-Infinity, previousScore - window);
+            beta = std::min(Infinity, previousScore + window);
+        }
+        int score = 0;
+        int aspirationFailures = 0;
+        while (true) {
+            score = rootSearch(depth, alpha, beta);
+            if (stopped_ || manager_.stop_.load(std::memory_order_relaxed)) {
+                break;
+            }
+            if (score <= alpha) {
+                beta = (alpha + beta) / 2;
+                alpha = std::max(-Infinity, score - window);
+                window = std::min(400, window * 2);
+                ++aspirationFailures;
+            } else if (score >= beta) {
+                beta = std::min(Infinity, score + window);
+                window = std::min(400, window * 2);
+                ++aspirationFailures;
+            } else {
+                break;
+            }
+            if (aspirationFailures > 8) {
+                alpha = -Infinity;
+                beta = Infinity;
+            }
+        }
+        if (stopped_ || manager_.stop_.load(std::memory_order_relaxed)) {
+            break;
+        }
+        previousScore = score;
+        bestScore_ = score;
+        bestMove_ = currentBestMove_;
+        completedDepth_ = depth;
+        buildPrincipalVariation(bestMove_);
+        const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - manager_.startTime_).count();
+        reportIteration(depth, score, static_cast<int>(elapsed), main_);
+        if (main_ && manager_.softDeadlineActive_ && std::chrono::steady_clock::now() >= manager_.softDeadline_) {
+            break;
+        }
+        if (!limits_.infinite
+            && (score >= MateBound - MaxSearchPly || score <= -MateBound + MaxSearchPly)) {
+            break;
+        }
+    }
+    if (main_) {
+        manager_.addNodes(localNodes_ & 1023);
+        manager_.stop_.store(true, std::memory_order_relaxed);
+    }
+    SearchResult result;
+    result.bestMove = bestMove_;
+    result.score = bestScore_ == -Infinity ? 0 : bestScore_;
+    result.depth = completedDepth_;
+    result.nodes = manager_.nodes();
+    result.completed = completedDepth_ > 0;
+    return result;
+}
+
+int SearchWorker::effectiveContempt() const {
+    const int scale = std::clamp((board_.phase() - 4) * 100 / 20, 0, 100);
+    return std::max(0, settings_.contempt) * scale / 100;
+}
+
+int SearchWorker::drawValue() const {
+    const int contempt = effectiveContempt();
+    return board_.sideToMove() == rootColor_ ? -contempt : contempt;
+}
+
+int SearchWorker::evaluate() {
+    int evaluation = nnue::evaluateForBoard(board_);
+    if (nnue::usesEmbeddedNetwork()) {
+        evaluation = evaluation * (700 + board_.totalMaterial() / 32) / 1024;
+    }
+    evaluation += 9;
+    const int whiteEvaluation = board_.sideToMove() == White ? evaluation : -evaluation;
+    const int rootEvaluation = rootColor_ == White ? whiteEvaluation : -whiteEvaluation;
+    const int bonus = aggressiveBonus(rootEvaluation);
+    const int adjustedWhite = whiteEvaluation + (rootColor_ == White ? bonus : -bonus);
+    const int result = board_.sideToMove() == White ? adjustedWhite : -adjustedWhite;
+    return std::clamp(result, -MateBound + 1, MateBound - 1);
+}
+
+bool SearchWorker::targetInEnemyKingZone(Move move) const {
+    const Square king = board_.kingSquare(opposite(rootColor_));
+    const Bitboard zone = kingAttacks(king) | squareBit(king);
+    return (zone & squareBit(move.to())) != 0;
+}
+
+int SearchWorker::kingDangerForRoot(int& attackedZoneSquares) const {
+    attackedZoneSquares = 0;
+    const Color enemy = opposite(rootColor_);
+    const Square king = board_.kingSquare(enemy);
+    const Bitboard zone = kingAttacks(king) | squareBit(king);
+    int weight = 0;
+    int otherPieces = 0;
+    int pawns = 0;
+    bool queen = false;
+    for (PieceType type : {Knight, Bishop, Rook, Queen}) {
+        Bitboard pieces = board_.pieces(rootColor_, type);
+        while (pieces != 0) {
+            const Square square = popLeastSignificantBit(pieces);
+            Bitboard attacks = 0;
+            if (type == Knight) {
+                attacks = knightAttacks(square);
+            } else if (type == Bishop) {
+                attacks = bishopAttacks(square, board_.occupied());
+            } else if (type == Rook) {
+                attacks = rookAttacks(square, board_.occupied());
+            } else {
+                attacks = queenAttacks(square, board_.occupied());
+            }
+            const Bitboard hit = attacks & zone;
+            if (hit != 0) {
+                attackedZoneSquares += popcount(hit);
+                if (type == Queen) {
+                    queen = true;
+                    weight += 5;
+                } else if (type == Rook) {
+                    weight += 3;
+                    ++otherPieces;
+                } else {
+                    weight += 2;
+                    ++otherPieces;
+                }
+            }
+        }
+    }
+    Bitboard pawnPieces = board_.pieces(rootColor_, Pawn);
+    while (pawnPieces != 0) {
+        const Square square = popLeastSignificantBit(pawnPieces);
+        if ((pawnAttacks(rootColor_, square) & zone) != 0) {
+            ++pawns;
+        }
+    }
+    int danger = weight * 9 + attackedZoneSquares * 9 + pawns * 5;
+    if (queen && otherPieces >= 2) {
+        danger += danger * danger / 600;
+    }
+    return danger;
+}
+
+int SearchWorker::pawnStormForRoot() const {
+    const Color enemy = opposite(rootColor_);
+    const Square enemyKing = board_.kingSquare(enemy);
+    if (relativeRank(enemy, enemyKing) > 1) {
+        return 0;
+    }
+    const int kingFile = fileOf(enemyKing);
+    int bonus = 0;
+    for (int file = std::max(0, kingFile - 1); file <= std::min(7, kingFile + 1); ++file) {
+        Bitboard pawns = board_.pieces(rootColor_, Pawn) & fileBitboard(file);
+        while (pawns != 0) {
+            const Square square = popLeastSignificantBit(pawns);
+            const int relative = relativeRank(rootColor_, square);
+            if (relative >= 4) {
+                bonus += (relative - 3) * 9;
+            }
+            if (file == kingFile) {
+                bonus += 4;
+            }
+        }
+    }
+    return std::min(80, bonus);
+}
+
+int SearchWorker::openLineBonusForRoot() const {
+    const Color enemy = opposite(rootColor_);
+    const Square enemyKing = board_.kingSquare(enemy);
+    const int kingFile = fileOf(enemyKing);
+    const Bitboard majors = board_.pieces(rootColor_, Rook) | board_.pieces(rootColor_, Queen);
+    int bonus = 0;
+    for (int file = std::max(0, kingFile - 1); file <= std::min(7, kingFile + 1); ++file) {
+        const Bitboard fileBoard = fileBitboard(file);
+        const Bitboard allPawns = board_.pieces(Pawn) & fileBoard;
+        const Bitboard ownPawns = board_.pieces(rootColor_, Pawn) & fileBoard;
+        if (allPawns == 0) {
+            bonus += 14;
+        } else if (ownPawns == 0) {
+            bonus += 7;
+        }
+        if (ownPawns == 0 && (majors & fileBoard) != 0) {
+            bonus += 8;
+        }
+    }
+    return std::min(50, bonus);
+}
+
+int SearchWorker::complexityForRoot() const {
+    int complexity = 0;
+    const Color enemy = opposite(rootColor_);
+    for (Color color : {White, Black}) {
+        for (PieceType type : {Knight, Bishop, Rook, Queen}) {
+            Bitboard pieces = board_.pieces(color, type);
+            while (pieces != 0) {
+                const Square square = popLeastSignificantBit(pieces);
+                if (board_.isSquareAttacked(square, opposite(color))) {
+                    const bool defended = board_.isSquareAttacked(square, color);
+                    const int weight = color == enemy ? 2 : 1;
+                    complexity += weight * (defended ? 1 : 2);
+                }
+            }
+        }
+    }
+    for (int file = 2; file <= 5; ++file) {
+        if ((board_.pieces(Pawn) & fileBitboard(file)) == 0) {
+            complexity += 2;
+        }
+    }
+    return std::min(36, complexity);
+}
+
+int SearchWorker::aggressiveBonus(int evaluationFromRoot) {
+    const int aggression = std::max(0, settings_.aggression);
+    const int sacrificeBias = std::max(0, settings_.sacrificeBias);
+    if (aggression == 0 && sacrificeBias == 0) {
+        return 0;
+    }
+    int attackedSquares = 0;
+    const int danger = kingDangerForRoot(attackedSquares);
+    const int storm = pawnStormForRoot();
+    const int lines = openLineBonusForRoot();
+    const int complexity = complexityForRoot();
+    const int attack = danger + storm * 2 + lines + complexity;
+    int bonus = attack * aggression / 180;
+    const int currentMaterial = board_.materialDifference(rootColor_);
+    const int deficit = rootMaterial_ - currentMaterial;
+    if (deficit > 60 && board_.totalMaterial() > 2200) {
+        const int trust = std::max(0, evaluationFromRoot + attack / 2 + 60);
+        const std::int64_t amount = static_cast<std::int64_t>(sacrificeBias)
+                                  * std::min(deficit, 600)
+                                  * std::min(trust, 500)
+                                  / (600 * 300);
+        bonus += static_cast<int>(std::min<std::int64_t>(180, amount));
+    }
+    if (rootHadQueen_ && !board_.hasQueen(rootColor_)
+        && danger < 70 && std::abs(currentMaterial) < 350
+        && board_.totalMaterial() > 1800) {
+        bonus -= 45;
+    }
+    return std::clamp(bonus, -180, 450);
+}
+
+Bitboard SearchWorker::attackersTo(Square square, Color color, Bitboard occupancy, Bitboard ignored) const {
+    Bitboard result = 0;
+    result |= pawnAttacks(opposite(color), square) & board_.pieces(color, Pawn);
+    result |= knightAttacks(square) & board_.pieces(color, Knight);
+    result |= kingAttacks(square) & board_.pieces(color, King);
+    result |= bishopAttacks(square, occupancy) & (board_.pieces(color, Bishop) | board_.pieces(color, Queen));
+    result |= rookAttacks(square, occupancy) & (board_.pieces(color, Rook) | board_.pieces(color, Queen));
+    return result & ~ignored;
+}
+
+int SearchWorker::leastValuableAttacker(Bitboard attackers, Color color, Square& square, PieceType& type) const {
+    for (PieceType candidate : {Pawn, Knight, Bishop, Rook, Queen, King}) {
+        const Bitboard subset = attackers & board_.pieces(color, candidate);
+        if (subset != 0) {
+            square = static_cast<Square>(leastSignificantBit(subset));
+            type = candidate;
+            return candidate == King ? 10000 : pieceValue(candidate);
+        }
+    }
+    return 0;
+}
+
+int SearchWorker::seeValue(Move move) const {
+    if (!move.isCapture() && !move.isPromotion()) {
+        return 0;
+    }
+    const Square from = move.from();
+    const Square to = move.to();
+    const Piece moving = board_.pieceOn(from);
+    const bool enPassant = move.flag() == EnPassantCapture;
+    const Square capturedSquare = enPassant
+        ? static_cast<Square>(static_cast<int>(to) + (board_.sideToMove() == White ? -8 : 8))
+        : to;
+    const Piece captured = enPassant ? makePiece(opposite(board_.sideToMove()), Pawn) : board_.pieceOn(to);
+    const PieceType promotion = move.promotionType();
+    int gain[32]{};
+    gain[0] = captured == Empty ? 0 : pieceValue(typeOf(captured));
+    if (promotion != PieceTypeNone) {
+        gain[0] += pieceValue(promotion) - pieceValue(Pawn);
+    }
+    Bitboard occupancy = board_.occupied();
+    occupancy &= ~squareBit(from);
+    occupancy &= ~squareBit(capturedSquare);
+    occupancy |= squareBit(to);
+    Color side = opposite(board_.sideToMove());
+    int lastValue = promotion == PieceTypeNone ? pieceValue(typeOf(moving)) : pieceValue(promotion);
+    int depth = 0;
+    const Bitboard ignored = enPassant ? squareBit(capturedSquare) : 0;
+    while (depth < 30) {
+        ++depth;
+        const Bitboard attackers = attackersTo(to, side, occupancy, ignored);
+        if (attackers == 0) {
+            break;
+        }
+        Square attackerSquare = SquareNone;
+        PieceType attackerType = PieceTypeNone;
+        const int attackerValue = leastValuableAttacker(attackers, side, attackerSquare, attackerType);
+        gain[depth] = lastValue - gain[depth - 1];
+        if (std::max(-gain[depth - 1], gain[depth]) < 0) {
+            --depth;
+            break;
+        }
+        occupancy &= ~squareBit(attackerSquare);
+        lastValue = attackerType == King ? 10000 : attackerValue;
+        side = opposite(side);
+    }
+    while (--depth > 0) {
+        gain[depth - 1] = -std::max(-gain[depth - 1], gain[depth]);
+    }
+    return gain[0];
+}
+
+bool SearchWorker::seeAtLeast(Move move, int threshold) const {
+    return seeValue(move) >= threshold;
+}
+
+void SearchWorker::scoreMoves(std::array<ScoredMove, MaxMoves>& moves, int& count, Move ttMove, int ply) {
+    MoveList list;
+    movegen::generateLegal(board_, list);
+    count = 0;
+    const Color side = board_.sideToMove();
+    const Square enemyKing = board_.kingSquare(opposite(side));
+    const Bitboard kingZone = kingAttacks(enemyKing) | squareBit(enemyKing);
+    const Move previous = ply > 0 ? moveStack_[static_cast<std::size_t>(ply - 1)] : Move::none();
+    const Piece previousPiece = previous != Move::none() ? board_.pieceOn(previous.to()) : Empty;
+    for (int index = 0; index < list.size; ++index) {
+        const Move move = list.moves[static_cast<std::size_t>(index)];
+        int score = 0;
+        if (move == ttMove) {
+            score = 2'000'000'000;
+        } else if (move.isPromotion()) {
+            score = 1'500'000 + pieceValue(move.promotionType());
+            if (move.isCapture()) {
+                score += 100'000;
+            }
+        } else if (move.isCapture()) {
+            const Piece victim = board_.pieceOn(move.to());
+            const Piece attacker = board_.pieceOn(move.from());
+            const int victimValue = move.flag() == EnPassantCapture ? pieceValue(Pawn)
+                                                                   : pieceValue(typeOf(victim));
+            const int attackerValue = pieceValue(typeOf(attacker));
+            const bool defended = board_.isSquareAttacked(move.to(), opposite(side));
+            const bool goodCapture = !defended || victimValue >= attackerValue;
+            score = (goodCapture ? 1'000'000 : 50'000) + victimValue * 16 - attackerValue;
+            const int captureHistory = captureHistory_[static_cast<std::size_t>(side)][move.to()]
+                                                      [static_cast<std::size_t>(move.flag() == EnPassantCapture ? Pawn : typeOf(victim))];
+            score += captureHistory / 16;
+        } else {
+            score = history_[static_cast<std::size_t>(side)][move.from()][move.to()];
+            if (previousPiece != Empty) {
+                score += continuationEntry(board_.pieceOn(move.from()), move.to(), previousPiece, previous.to()) / 2;
+            }
+            if (move == killers_[static_cast<std::size_t>(ply)][0]) {
+                score += 800'000;
+            } else if (move == killers_[static_cast<std::size_t>(ply)][1]) {
+                score += 700'000;
+            }
+            if (previous != Move::none()
+                && counterMoves_[static_cast<std::size_t>(side)][previous.to()][move.from()] == move) {
+                score += 600'000;
+            }
+            if ((kingZone & squareBit(move.to())) != 0) {
+                score += 10'000;
+            }
+            if (distanceBetween(move.to(), enemyKing) < distanceBetween(move.from(), enemyKing)) {
+                score += 4'000;
+            }
+        }
+        moves[static_cast<std::size_t>(count++)] = {move, score};
+    }
+    std::stable_sort(moves.begin(), moves.begin() + count,
+                     [](const ScoredMove& first, const ScoredMove& second) {
+                         return first.score > second.score;
+                     });
+}
+
+int SearchWorker::quiescence(int alpha, int beta, int ply) {
+    if (stopped_ || manager_.stop_.load(std::memory_order_relaxed)) {
+        return 0;
+    }
+    addNode();
+    checkLimits();
+    if (stopped_) {
+        return 0;
+    }
+    if (ply >= MaxSearchPly - 2) {
+        return evaluate();
+    }
+    pvLength_[static_cast<std::size_t>(ply)] = ply;
+    selectiveDepth_ = std::max(selectiveDepth_, ply);
+    if (board_.isRepetition() || board_.isFiftyMoveDraw() || board_.isInsufficientMaterial()) {
+        return drawValue();
+    }
+    const bool inCheck = board_.inCheck();
+    int bestScore = inCheck ? -Infinity : evaluate();
+    if (!inCheck) {
+        if (bestScore >= beta) {
+            return bestScore;
+        }
+        if (bestScore > alpha) {
+            alpha = bestScore;
+        }
+    }
+    const TranspositionProbe earlier = manager_.table_.probe(board_.key());
+    if (earlier.hit && !inCheck) {
+        const int ttScore = scoreFromTt(earlier.score, ply);
+        if ((earlier.bound == BoundExact)
+            || (earlier.bound == BoundLower && ttScore >= beta)
+            || (earlier.bound == BoundUpper && ttScore <= alpha)) {
+            return ttScore;
+        }
+    }
+    MoveList list;
+    if (inCheck) {
+        movegen::generatePseudoLegal(board_, list);
+    } else {
+        movegen::generateCaptures(board_, list);
+    }
+    std::array<ScoredMove, MaxMoves> moves{};
+    int count = 0;
+    for (int index = 0; index < list.size; ++index) {
+        const Move move = list.moves[static_cast<std::size_t>(index)];
+        if (!board_.isLegal(move)) {
+            continue;
+        }
+        if (!inCheck && move.isCapture() && !board_.givesCheck(move)) {
+            const int threshold = targetInEnemyKingZone(move) ? -250 : 0;
+            if (!seeAtLeast(move, threshold)) {
+                continue;
+            }
+        }
+        const Piece victim = move.flag() == EnPassantCapture
+            ? makePiece(opposite(board_.sideToMove()), Pawn)
+            : board_.pieceOn(move.to());
+        int score = move.isPromotion() ? 100'000 + pieceValue(move.promotionType()) : 0;
+        if (victim != Empty) {
+            score += pieceValue(typeOf(victim)) * 16 - pieceValue(typeOf(board_.pieceOn(move.from())));
+        }
+        moves[static_cast<std::size_t>(count++)] = {move, score};
+    }
+    if (inCheck && count == 0) {
+        return matedDistance(ply);
+    }
+    std::stable_sort(moves.begin(), moves.begin() + count,
+                     [](const ScoredMove& first, const ScoredMove& second) {
+                         return first.score > second.score;
+                     });
+    Move bestMove = Move::none();
+    for (int index = 0; index < count; ++index) {
+        const Move move = moves[static_cast<std::size_t>(index)].move;
+        if (!inCheck) {
+            const Piece victim = move.flag() == EnPassantCapture
+                ? makePiece(opposite(board_.sideToMove()), Pawn)
+                : board_.pieceOn(move.to());
+            if (!move.isPromotion() && victim != Empty && !board_.givesCheck(move)
+                && bestScore + pieceValue(typeOf(victim)) + 180 <= alpha) {
+                continue;
+            }
+        }
+        board_.makeMove(move);
+        moveStack_[static_cast<std::size_t>(ply)] = move;
+        const int score = -quiescence(-beta, -alpha, ply + 1);
+        board_.unmakeMove();
+        if (stopped_) {
+            return 0;
+        }
+        if (score > bestScore) {
+            bestScore = score;
+            bestMove = move;
+            if (score > alpha) {
+                alpha = score;
+            }
+        }
+        if (alpha >= beta) {
+            break;
+        }
+    }
+    if (!inCheck && bestMove.isNone()) {
+        return bestScore;
+    }
+    const int bound = bestScore >= beta ? BoundLower : BoundUpper;
+    manager_.table_.store(board_.key(), bestMove, scoreToTt(bestScore, ply),
+                          inCheck ? 0 : bestScore, 0, bound);
+    return bestScore;
+}
+
+int SearchWorker::negamax(int depth, int alpha, int beta, int ply, bool isPv, bool cutNode) {
+    if (stopped_ || manager_.stop_.load(std::memory_order_relaxed)) {
+        return 0;
+    }
+    addNode();
+    checkLimits();
+    if (stopped_) {
+        return 0;
+    }
+    if (ply >= MaxSearchPly - 2) {
+        return evaluate();
+    }
+    pvLength_[static_cast<std::size_t>(ply)] = ply;
+    selectiveDepth_ = std::max(selectiveDepth_, ply);
+    if (board_.isRepetition() || board_.isFiftyMoveDraw() || board_.isInsufficientMaterial()) {
+        return drawValue();
+    }
+    if (ply > 0) {
+        alpha = std::max(alpha, matedDistance(ply));
+        beta = std::min(beta, mateDistance(ply + 1));
+        if (alpha >= beta) {
+            return alpha;
+        }
+    }
+    bool inCheck = board_.inCheck();
+    if (inCheck) {
+        ++depth;
+    }
+    if (depth <= 0) {
+        return quiescence(alpha, beta, ply);
+    }
+    const bool isPvNode = beta - alpha > 1;
+    const TranspositionProbe earlier = manager_.table_.probe(board_.key());
+    const Move ttMove = earlier.hit ? earlier.move : Move::none();
+    if (earlier.hit && earlier.depth >= depth && !isPvNode) {
+        const int ttScore = scoreFromTt(earlier.score, ply);
+        if (earlier.bound == BoundExact
+            || (earlier.bound == BoundLower && ttScore >= beta)
+            || (earlier.bound == BoundUpper && ttScore <= alpha)) {
+            return ttScore;
+        }
+    }
+    const int staticEval = (earlier.hit && earlier.evaluation != -32000)
+        ? std::clamp(earlier.evaluation, -MateBound + 1, MateBound - 1)
+        : evaluate();
+    staticEvaluations_[static_cast<std::size_t>(ply)] = staticEval;
+    const bool improving = ply >= 2 && staticEvaluations_[static_cast<std::size_t>(ply - 2)] != NoScore
+        && staticEval > staticEvaluations_[static_cast<std::size_t>(ply - 2)];
+    if (!isPvNode && !inCheck) {
+        if (depth <= 10 && beta > -MateBound && staticEval - (improving ? 125 : 105) * depth >= beta) {
+            return staticEval;
+        }
+        if (depth >= 3 && beta > -MateBound && staticEval >= beta && board_.hasNonPawnMaterial(board_.sideToMove())) {
+            const int reduction = 3 + depth / 6;
+            board_.makeNullMove();
+            const int nullScore = -negamax(depth - 1 - reduction, -beta, -beta + 1, ply + 1, false, !cutNode);
+            board_.unmakeNullMove();
+            if (stopped_ || manager_.stop_.load(std::memory_order_relaxed)) {
+                return 0;
+            }
+            if (nullScore >= beta) {
+                return nullScore >= MateBound ? beta : nullScore;
+            }
+            if (depth >= 6 && nullScore < staticEval - 160) {
+                ++depth;
+            }
+        }
+    }
+    if (!isPvNode && !inCheck && depth <= 2 && staticEval + 280 * depth <= alpha) {
+        const int razorScore = quiescence(alpha, beta, ply);
+        if (stopped_) {
+            return 0;
+        }
+        if (razorScore < alpha) {
+            return razorScore;
+        }
+    }
+    const bool futility = !isPvNode && !inCheck && depth <= 10
+        && staticEval + 140 * depth + 50 <= alpha;
+    if (!isPvNode && !inCheck && ttMove.isNone() && depth >= 4) {
+        --depth;
+    }
+    std::array<ScoredMove, MaxMoves> moves{};
+    int moveCount = 0;
+    scoreMoves(moves, moveCount, ttMove, ply);
+    if (moveCount == 0) {
+        return inCheck ? matedDistance(ply) : drawValue();
+    }
+    bool singular = false;
+    if (!isPvNode && ttMove != Move::none() && earlier.hit && earlier.depth >= depth - 3
+        && earlier.bound == BoundExact && depth >= 8 && depth <= 14 && ply <= 6 && !inCheck && std::abs(earlier.score) < MateBound) {
+        singular = true;
+        const int singularBeta = scoreFromTt(earlier.score, ply) - 20;
+        const int reducedDepth = std::max(1, (depth - 1) / 2);
+        for (int index = 0; index < moveCount; ++index) {
+            const Move move = moves[static_cast<std::size_t>(index)].move;
+            if (move == ttMove) {
+                continue;
+            }
+            board_.makeMove(move);
+            moveStack_[static_cast<std::size_t>(ply)] = move;
+            const int score = -negamax(reducedDepth, -singularBeta, -singularBeta + 1,
+                                       ply + 1, false, true);
+            board_.unmakeMove();
+            if (stopped_ || manager_.stop_.load(std::memory_order_relaxed)) {
+                return 0;
+            }
+            if (score >= singularBeta) {
+                singular = false;
+                break;
+            }
+        }
+    }
+    const Color side = board_.sideToMove();
+    const Square enemyKing = board_.kingSquare(opposite(side));
+    const Move previousMove = ply > 0 ? moveStack_[static_cast<std::size_t>(ply - 1)] : Move::none();
+    const Piece previousPiece = previousMove != Move::none() ? board_.pieceOn(previousMove.to()) : Empty;
+    const Bitboard ownSliders = board_.pieces(side, Rook) | board_.pieces(side, Bishop) | board_.pieces(side, Queen);
+    int bestScore = -Infinity;
+    Move bestMove = Move::none();
+    const int originalAlpha = alpha;
+    int played = 0;
+    std::array<Move, MaxMoves> searchedQuiets{};
+    int quietCount = 0;
+    for (int index = 0; index < moveCount; ++index) {
+        const Move move = moves[static_cast<std::size_t>(index)].move;
+        const bool capture = move.isCapture();
+        const bool quiet = move.isQuiet();
+        const bool givesCheck = board_.givesCheck(move);
+        const bool nearKingMove = distanceBetween(move.to(), enemyKing) <= 2;
+        const bool dangerousQuiet = givesCheck || nearKingMove
+            || typeOf(board_.pieceOn(move.from())) == Queen;
+        if (!isPvNode && !inCheck && quiet && depth <= 7 && !dangerousQuiet
+            && played > 5 + 2 * depth * depth) {
+            continue;
+        }
+        if (futility && quiet && !dangerousQuiet && played > 0) {
+            continue;
+        }
+        if (!isPvNode && capture && !givesCheck && played > 0 && depth <= 12) {
+            const int threshold = targetInEnemyKingZone(move) ? -250 : -60 * depth;
+            if (seeValue(move) < threshold) {
+                continue;
+            }
+        }
+        const Move counter = previousMove != Move::none()
+            ? counterMoves_[static_cast<std::size_t>(side)][previousMove.to()][move.from()]
+            : Move::none();
+        bool opensLine = false;
+        const Bitboard line = lineSquares(move.from(), enemyKing);
+        if (line != 0 && (line & squareBit(move.to())) == 0 && (line & ownSliders) != 0) {
+            opensLine = true;
+        }
+        const int extension = (singular && move == ttMove) ? 1 : 0;
+        const int newDepth = std::max(0, depth - 1 + extension);
+        int score = 0;
+        board_.makeMove(move);
+        moveStack_[static_cast<std::size_t>(ply)] = move;
+        if (played == 0) {
+            score = -negamax(newDepth, -beta, -alpha, ply + 1, isPv, false);
+        } else {
+            int reduction = 0;
+            if (quiet && !inCheck && depth >= 3 && played >= 2) {
+                reduction = 1 + static_cast<int>(std::log(static_cast<double>(depth))
+                                               * std::log(static_cast<double>(played)) / 2.1);
+                const bool nearKing = distanceBetween(move.to(), enemyKing) <= 2
+                    || distanceBetween(move.to(), enemyKing) < distanceBetween(move.from(), enemyKing);
+                const bool dangerous = givesCheck || opensLine || counter == move
+                    || typeOf(board_.pieceOn(move.from())) == Queen;
+                if (dangerous) {
+                    reduction = 0;
+                } else if (nearKing) {
+                    reduction = 0;
+                }
+                if (!isPv) {
+                    ++reduction;
+                } else {
+                    --reduction;
+                }
+                reduction = std::clamp(reduction, 0, std::max(0, newDepth - 1));
+            }
+            score = -negamax(newDepth - reduction, -alpha - 1, -alpha, ply + 1, false, true);
+            if (reduction > 0 && score > alpha) {
+                score = -negamax(newDepth, -alpha - 1, -alpha, ply + 1, false, !cutNode);
+            }
+            if (isPv && score > alpha && score < beta) {
+                score = -negamax(newDepth, -beta, -alpha, ply + 1, true, false);
+            }
+        }
+        board_.unmakeMove();
+        if (stopped_) {
+            return 0;
+        }
+        if (quiet) {
+            searchedQuiets[static_cast<std::size_t>(quietCount++)] = move;
+        }
+        ++played;
+        if (score > bestScore) {
+            bestScore = score;
+            bestMove = move;
+        }
+        if (score > alpha) {
+            alpha = score;
+            if (isPv) {
+                pvTable_[static_cast<std::size_t>(ply)][static_cast<std::size_t>(ply)] = move;
+                const int childLength = pvLength_[static_cast<std::size_t>(ply + 1)];
+                int indexPv = ply + 1;
+                for (; indexPv < childLength; ++indexPv) {
+                    pvTable_[static_cast<std::size_t>(ply)][static_cast<std::size_t>(indexPv)] =
+                        pvTable_[static_cast<std::size_t>(ply + 1)][static_cast<std::size_t>(indexPv)];
+                }
+                pvLength_[static_cast<std::size_t>(ply)] = std::max(ply + 1, childLength);
+            }
+            if (alpha >= beta) {
+                if (quiet) {
+                    if (killers_[static_cast<std::size_t>(ply)][0] != move) {
+                        killers_[static_cast<std::size_t>(ply)][1] = killers_[static_cast<std::size_t>(ply)][0];
+                        killers_[static_cast<std::size_t>(ply)][0] = move;
+                    }
+                    int bonus = std::min(1600, depth * depth * 24);
+                    if (givesCheck) {
+                        bonus += 400;
+                    }
+                    updateQuietHistory(side, move, bonus);
+                    if (previousPiece != Empty) {
+                        updateContinuation(board_.pieceOn(move.from()), move.to(), previousPiece, previousMove.to(), bonus);
+                    }
+                    for (int quietIndex = 0; quietIndex < quietCount - 1; ++quietIndex) {
+                        const Move quietMove = searchedQuiets[static_cast<std::size_t>(quietIndex)];
+                        updateQuietHistory(side, quietMove, -bonus);
+                        if (previousPiece != Empty) {
+                            updateContinuation(board_.pieceOn(quietMove.from()), quietMove.to(),
+                                               previousPiece, previousMove.to(), -bonus);
+                        }
+                    }
+                    if (previousMove != Move::none()) {
+                        counterMoves_[static_cast<std::size_t>(side)][previousMove.to()][move.from()] = move;
+                    }
+                } else if (capture) {
+                    const Piece victim = move.flag() == EnPassantCapture
+                        ? makePiece(opposite(side), Pawn)
+                        : board_.pieceOn(move.to());
+                    int bonus = std::min(1600, depth * depth * 20);
+                    if (victim != Empty && seeValue(move) < 0) {
+                        bonus += bonus / 2;
+                    }
+                    updateCaptureHistory(side, move, typeOf(victim), bonus);
+                }
+                break;
+            }
+        }
+    }
+    const int bound = bestScore >= beta ? BoundLower : (bestScore > originalAlpha ? BoundExact : BoundUpper);
+    manager_.table_.store(board_.key(), bestMove, scoreToTt(bestScore, ply), staticEval, depth, bound);
+    return bestScore;
+}
+
+int SearchWorker::rootSearch(int depth, int alpha, int beta) {
+    int best = -Infinity;
+    currentBestMove_ = Move::none();
+    for (int index = 0; index < rootCount_; ++index) {
+        const Move move = rootMoves_[static_cast<std::size_t>(index)];
+        board_.makeMove(move);
+        moveStack_[0] = move;
+        int score = 0;
+        if (index == 0) {
+            score = -negamax(depth - 1, -beta, -alpha, 1, true, false);
+        } else {
+            score = -negamax(depth - 1, -alpha - 1, -alpha, 1, false, true);
+            if (score > alpha && score < beta) {
+                score = -negamax(depth - 1, -beta, -alpha, 1, true, false);
+            }
+        }
+        board_.unmakeMove();
+        if (stopped_ || manager_.stop_.load(std::memory_order_relaxed)) {
+            break;
+        }
+        if (score > best) {
+            best = score;
+            currentBestMove_ = move;
+            rootPvLength_ = std::max(1, pvLength_[1]);
+            if (rootPvLength_ > 0) {
+                rootPv_[0] = move;
+            }
+            for (int pvIndex = 1; pvIndex < rootPvLength_ && pvIndex < MaxPvLength; ++pvIndex) {
+                rootPv_[static_cast<std::size_t>(pvIndex)] = pvTable_[1][static_cast<std::size_t>(pvIndex)];
+            }
+        }
+        if (score > alpha) {
+            alpha = score;
+        }
+        if (alpha >= beta) {
+            break;
+        }
+    }
+    if (currentBestMove_.isNone() && !stopped_) {
+        currentBestMove_ = rootMoves_[0];
+        if (best == -Infinity) {
+            best = alpha;
+        }
+    }
+    return best;
+}
+
+SearchManager::SearchManager() {
+    table_.resize(static_cast<std::size_t>(hashMegabytes_));
+    infoSink_ = [](const std::string&) {};
+}
+
+void SearchManager::setInfoSink(std::function<void(const std::string&)> sink) {
+    infoSink_ = std::move(sink);
+}
+
+void SearchManager::clearTable() {
+    table_.clear();
+}
+
+void SearchManager::resizeTable(std::size_t megabytes) {
+    hashMegabytes_ = static_cast<int>(std::clamp<std::size_t>(megabytes, 1, 32768));
+    table_.resize(megabytes);
+}
+
+void SearchManager::stop() noexcept {
+    stop_.store(true, std::memory_order_relaxed);
+}
+
+std::uint64_t SearchManager::nodes() const noexcept {
+    return nodes_.load(std::memory_order_relaxed);
+}
+
+void SearchManager::addNodes(std::uint64_t count) noexcept {
+    nodes_.fetch_add(count, std::memory_order_relaxed);
+}
+
+void SearchManager::publish(const std::string& text) {
+    infoSink_(text);
+}
+
+void SearchManager::prepareTiming(const Board& root, const SearchLimits& limits) {
+    startTime_ = std::chrono::steady_clock::now();
+    softDeadlineActive_ = false;
+    hardDeadlineActive_ = false;
+    softDeadline_ = startTime_;
+    hardDeadline_ = startTime_;
+    if (limits.infinite) {
+        return;
+    }
+    std::int64_t soft = 0;
+    std::int64_t hard = 0;
+    if (limits.movetimeMilliseconds > 0) {
+        soft = std::max<std::int64_t>(1, limits.movetimeMilliseconds - 20);
+        hard = std::max<std::int64_t>(1, limits.movetimeMilliseconds);
+    } else {
+        const std::int64_t timeLeft = root.sideToMove() == White
+            ? limits.whiteTimeMilliseconds : limits.blackTimeMilliseconds;
+        const std::int64_t increment = root.sideToMove() == White
+            ? limits.whiteIncrementMilliseconds : limits.blackIncrementMilliseconds;
+        if (timeLeft > 0) {
+            const int moves = limits.movesToGo > 0 ? std::min(limits.movesToGo, 60) : 30;
+            soft = timeLeft / moves + increment * 2 / 3;
+            soft = std::max<std::int64_t>(1, std::min(soft, timeLeft * 3 / 4));
+            hard = std::max<std::int64_t>(1, std::min(timeLeft - 20, soft * 4 + increment));
+            hard = std::max(soft, hard);
+        }
+    }
+    if (soft > 0) {
+        softDeadline_ = startTime_ + std::chrono::milliseconds(soft);
+        softDeadlineActive_ = true;
+    }
+    if (hard > 0) {
+        hardDeadline_ = startTime_ + std::chrono::milliseconds(hard);
+        hardDeadlineActive_ = true;
+    }
+}
+
+bool SearchManager::shouldStop() noexcept {
+    if (stop_.load(std::memory_order_relaxed)) {
+        return true;
+    }
+    if (limits_.nodes != 0 && nodes_.load(std::memory_order_relaxed) >= limits_.nodes) {
+        stop_.store(true, std::memory_order_relaxed);
+        return true;
+    }
+    if (hardDeadlineActive_ && std::chrono::steady_clock::now() >= hardDeadline_) {
+        stop_.store(true, std::memory_order_relaxed);
+        return true;
+    }
+    return false;
+}
+
+SearchResult SearchManager::search(const Board& root, const SearchLimits& limits,
+                                   const SearchSettings& settings) {
+    stop_.store(false, std::memory_order_relaxed);
+    nodes_.store(0, std::memory_order_relaxed);
+    if (settings.hashMegabytes > 0 && settings.hashMegabytes != hashMegabytes_) {
+        resizeTable(static_cast<std::size_t>(settings.hashMegabytes));
+    }
+    limits_ = limits;
+    prepareTiming(root, limits);
+    table_.newSearch();
+
+    const int threads = std::clamp(settings.threads, 1, 128);
+    std::vector<std::unique_ptr<SearchWorker>> workers;
+    workers.reserve(static_cast<std::size_t>(threads));
+    for (int index = 0; index < threads; ++index) {
+        workers.push_back(std::make_unique<SearchWorker>(*this, root, settings, limits, index, index == 0));
+    }
+    std::vector<std::thread> helpers;
+    helpers.reserve(static_cast<std::size_t>(threads - 1));
+    for (int index = 1; index < threads; ++index) {
+        helpers.emplace_back([&workers, index]() {
+            workers[static_cast<std::size_t>(index)]->run();
+        });
+    }
+    SearchResult result = workers[0]->run();
+    stop_.store(true, std::memory_order_relaxed);
+    for (std::thread& helper : helpers) {
+        helper.join();
+    }
+    result.nodes = nodes_.load(std::memory_order_relaxed);
+    return result;
+}
+
+}
+```
+
+## `datagen.hpp`
+
+```cpp
+#pragma once
+
+#include <string>
+
+namespace yace::datagen {
+
+int run(int threads, const std::string& bookPath, const std::string& outputPath);
+
+}
+```
+
+## `datagen.cpp`
+
+```cpp
+#include "datagen.hpp"
+
+#include "bitboard.hpp"
+#include "board.hpp"
+#include "movegen.hpp"
+#include "search.hpp"
+#include "types.hpp"
+
+#include <algorithm>
+#include <atomic>
+#include <cstdint>
+#include <fstream>
+#include <iostream>
+#include <mutex>
+#include <random>
+#include <sstream>
+#include <string>
+#include <thread>
+#include <vector>
+
+#pragma pack(push, 1)
+struct BulletRecord {
+    std::uint64_t occ;
+    std::uint8_t pcs[16];
+    std::int16_t score;
+    std::uint8_t result;
+    std::uint8_t ksq;
+    std::uint8_t opp_ksq;
+    std::uint8_t extra[3];
+};
+#pragma pack(pop)
+
+static_assert(sizeof(BulletRecord) == 32);
+
+namespace yace::datagen {
+
+namespace {
+
+std::string readFen(const std::string& line) {
+    if (line.empty() || line[0] == '#') {
+        return {};
+    }
+    std::istringstream stream(line);
+    std::vector<std::string> fields;
+    std::string token;
+    while (fields.size() < 4 && stream >> token) {
+        fields.push_back(token);
+    }
+    if (fields.size() < 4) {
+        return {};
+    }
+    return fields[0] + " " + fields[1] + " " + fields[2] + " " + fields[3] + " 0 1";
+}
+
+std::vector<std::string> loadBook(const std::string& path) {
+    std::vector<std::string> book;
+    std::ifstream file(path);
+    std::string line;
+    Board validator;
+    while (std::getline(file, line)) {
+        const std::string fen = readFen(line);
+        if (fen.empty()) {
+            continue;
+        }
+        if (validator.setFen(fen)) {
+            book.push_back(fen);
+        }
+    }
+    return book;
+}
+
+BulletRecord makeRecord(const Board& board, int whiteScore) {
+    BulletRecord record{};
+    record.occ = board.occupied();
+    Bitboard pieces = record.occ;
+    int pieceIndex = 0;
+    while (pieces != 0) {
+        const Square square = popLeastSignificantBit(pieces);
+        const Piece piece = board.pieceOn(square);
+        const std::uint8_t code = static_cast<std::uint8_t>(piece);
+        const int byteIndex = pieceIndex / 2;
+        if ((pieceIndex & 1) == 0) {
+            record.pcs[byteIndex] |= static_cast<std::uint8_t>(code & 0x0f);
+        } else {
+            record.pcs[byteIndex] |= static_cast<std::uint8_t>((code & 0x0f) << 4);
+        }
+        ++pieceIndex;
+    }
+    record.score = static_cast<std::int16_t>(std::clamp(whiteScore, -32000, 32000));
+    record.result = 1;
+    record.ksq = static_cast<std::uint8_t>(board.kingSquare(board.sideToMove()));
+    record.opp_ksq = static_cast<std::uint8_t>(board.kingSquare(opposite(board.sideToMove())));
+    return record;
+}
+
+bool hasTacticalMove(const Board& board) {
+    MoveList list;
+    movegen::generateLegal(board, list);
+    for (int index = 0; index < list.size; ++index) {
+        const Move move = list.moves[static_cast<std::size_t>(index)];
+        if (move.isCapture() || move.isPromotion()) {
+            return true;
+        }
+    }
+    return false;
+}
+
+std::uint8_t gameResult(const Board& board, int lastWhiteScore) {
+    if (board.isInsufficientMaterial() || board.isFiftyMoveDraw() || board.isThreefoldRepetition()) {
+        return 1;
+    }
+    if (lastWhiteScore > 250) {
+        return 2;
+    }
+    if (lastWhiteScore < -250) {
+        return 0;
+    }
+    return 1;
+}
+
+void worker(int id, int threadCount, const std::vector<std::string>& book,
+            std::ofstream& output, std::mutex& outputMutex,
+            std::atomic<std::uint64_t>& games, std::mutex& printMutex) {
+    std::mt19937_64 random(0x9e3779b97f4a7c15ULL + static_cast<std::uint64_t>(id) * 0xd1b54a32d192ed03ULL);
+    SearchManager manager;
+    manager.resizeTable(16);
+    manager.setInfoSink([](const std::string&) {});
+    SearchSettings settings;
+    settings.threads = 1;
+    settings.hashMegabytes = 16;
+    settings.aggression = 160;
+    settings.contempt = 100;
+    settings.sacrificeBias = 120;
+    SearchLimits limits;
+    limits.depth = 8;
+
+    while (true) {
+        Board board;
+        if (book.empty()) {
+            board.setStartPosition();
+        } else {
+            const std::string& fen = book[static_cast<std::size_t>(random() % book.size())];
+            if (!board.setFen(fen)) {
+                continue;
+            }
+        }
+        const int openingMoves = 2 + static_cast<int>(random() % 3);
+        bool openingPlayed = true;
+        for (int moveIndex = 0; moveIndex < openingMoves; ++moveIndex) {
+            MoveList legal;
+            movegen::generateLegal(board, legal);
+            if (legal.size == 0) {
+                openingPlayed = false;
+                break;
+            }
+            const Move move = legal.moves[static_cast<std::size_t>(random() % static_cast<std::uint64_t>(legal.size))];
+            board.makeMove(move);
+        }
+        if (!openingPlayed) {
+            continue;
+        }
+
+        manager.clearTable();
+        std::vector<BulletRecord> records;
+        records.reserve(160);
+        std::uint8_t result = 1;
+        bool decided = false;
+        int lastWhiteScore = 0;
+        for (int ply = 0; ply < 320; ++ply) {
+            MoveList legal;
+            movegen::generateLegal(board, legal);
+            if (legal.size == 0) {
+                result = board.inCheck()
+                    ? static_cast<std::uint8_t>(board.sideToMove() == White ? 0 : 2)
+                    : 1;
+                decided = true;
+                break;
+            }
+            if (board.isThreefoldRepetition() || board.isFiftyMoveDraw() || board.isInsufficientMaterial()) {
+                result = 1;
+                decided = true;
+                break;
+            }
+            const SearchResult searchResult = manager.search(board, limits, settings);
+            if (searchResult.bestMove.isNone()) {
+                result = board.inCheck()
+                    ? static_cast<std::uint8_t>(board.sideToMove() == White ? 0 : 2)
+                    : 1;
+                decided = true;
+                break;
+            }
+            const int whiteScore = board.sideToMove() == White ? searchResult.score : -searchResult.score;
+            lastWhiteScore = whiteScore;
+            if (!board.inCheck() && !hasTacticalMove(board)) {
+                records.push_back(makeRecord(board, whiteScore));
+            }
+            board.makeMove(searchResult.bestMove);
+        }
+        if (!decided) {
+            result = gameResult(board, lastWhiteScore);
+        }
+        for (BulletRecord& record : records) {
+            record.result = result;
+        }
+        if (!records.empty()) {
+            std::lock_guard<std::mutex> lock(outputMutex);
+            output.write(reinterpret_cast<const char*>(records.data()),
+                         static_cast<std::streamsize>(records.size() * sizeof(BulletRecord)));
+            output.flush();
+        }
+        const std::uint64_t gameNumber = games.fetch_add(1, std::memory_order_relaxed) + 1;
+        if (gameNumber % 4 == 0 || (gameNumber < 8 && id == threadCount - 1)) {
+            std::lock_guard<std::mutex> lock(printMutex);
+            std::cout << "datagen games " << gameNumber
+                      << " positions " << records.size() << std::endl;
+        }
+    }
+}
+
+}
+
+int run(int threads, const std::string& bookPath, const std::string& outputPath) {
+    const int threadCount = std::clamp(threads, 1, 128);
+    std::vector<std::string> book = loadBook(bookPath);
+    std::ofstream output(outputPath, std::ios::binary | std::ios::trunc);
+    if (!output) {
+        std::cerr << "unable to open output " << outputPath << std::endl;
+        return 1;
+    }
+    std::atomic<std::uint64_t> games{0};
+    std::mutex outputMutex;
+    std::mutex printMutex;
+    std::vector<std::thread> workers;
+    workers.reserve(static_cast<std::size_t>(threadCount));
+    for (int id = 0; id < threadCount; ++id) {
+        workers.emplace_back(worker, id, threadCount, std::cref(book),
+                             std::ref(output), std::ref(outputMutex),
+                             std::ref(games), std::ref(printMutex));
+    }
+    for (std::thread& thread : workers) {
+        thread.join();
+    }
+    return 0;
+}
+
+}
+```
+
+## `uci.hpp`
+
+```cpp
+#pragma once
+
+#include "board.hpp"
+#include "search.hpp"
+#include "types.hpp"
+
+#include <atomic>
+#include <mutex>
+#include <string>
+#include <thread>
+
+namespace yace {
+
+class UciEngine {
+public:
+    UciEngine();
+    ~UciEngine();
+
+    void readLoop();
+    void stopSearch();
+
+private:
+    void handleCommand(const std::string& line);
+    void handlePosition(const std::string& line);
+    void handleGo(const std::string& line);
+    void handleSetOption(const std::string& line);
+    void handleUci();
+    void startSearch(const SearchLimits& limits);
+    void println(const std::string& text);
+    Move parseMove(const std::string& text) const;
+    void quiesce();
+
+    Board board_;
+    SearchManager manager_;
+    SearchSettings settings_{};
+    std::thread searchThread_;
+    std::atomic<bool> quit_{false};
+    std::mutex outputMutex_;
+    std::mutex commandMutex_;
+};
+
+}
+```
+
+## `uci.cpp`
+
+```cpp
+#include "uci.hpp"
+
+#include "bitboard.hpp"
+#include "movegen.hpp"
+
+#include <algorithm>
+#include <cctype>
+#include <cstdlib>
+#include <iostream>
+#include <sstream>
+#include <string>
+#include <vector>
+
+namespace yace {
+
+UciEngine::UciEngine() {
+    settings_.threads = 1;
+    settings_.hashMegabytes = 128;
+    settings_.contempt = 85;
+    settings_.aggression = 160;
+    settings_.sacrificeBias = 100;
+    board_.setStartPosition();
+    manager_.resizeTable(128);
+    manager_.setInfoSink([this](const std::string& text) { println(text); });
+}
+
+UciEngine::~UciEngine() {
+    quit_.store(true, std::memory_order_relaxed);
+    quiesce();
+}
+
+void UciEngine::println(const std::string& text) {
+    std::lock_guard<std::mutex> lock(outputMutex_);
+    std::cout << text << '\n' << std::flush;
+}
+
+void UciEngine::stopSearch() {
+    manager_.stop();
+}
+
+void UciEngine::quiesce() {
+    if (searchThread_.joinable()) {
+        manager_.stop();
+        searchThread_.join();
+    }
+}
+
+void UciEngine::readLoop() {
+    std::string line;
+    while (!quit_.load(std::memory_order_relaxed) && std::getline(std::cin, line)) {
+        handleCommand(line);
+    }
+    quit_.store(true, std::memory_order_relaxed);
+    quiesce();
+}
+
+void UciEngine::handleCommand(const std::string& line) {
+    std::istringstream stream(line);
+    std::string command;
+    if (!(stream >> command)) {
+        return;
+    }
+    if (command == "uci") {
+        handleUci();
+    } else if (command == "isready") {
+        println("readyok");
+    } else if (command == "setoption") {
+        handleSetOption(line);
+    } else if (command == "ucinewgame") {
+        quiesce();
+        board_.setStartPosition();
+        manager_.clearTable();
+    } else if (command == "position") {
+        handlePosition(line);
+    } else if (command == "go") {
+        handleGo(line);
+    } else if (command == "stop") {
+        stopSearch();
+    } else if (command == "quit") {
+        quit_.store(true, std::memory_order_relaxed);
+        manager_.stop();
+        quiesce();
+    }
+}
+
+void UciEngine::handleUci() {
+    println("id name YACE 1.0");
+    println("id author YACE contributors");
+    println("option name Hash type spin default 128 min 1 max 32768");
+    println("option name Threads type spin default 1 min 1 max 128");
+    println("option name Aggression type spin default 160 min 0 max 300");
+    println("option name Contempt type spin default 85 min 0 max 200");
+    println("option name SacrificeBias type spin default 100 min 0 max 300");
+    println("uciok");
+}
+
+void UciEngine::handleSetOption(const std::string& line) {
+    std::istringstream stream(line);
+    std::vector<std::string> tokens;
+    std::string token;
+    while (stream >> token) {
+        tokens.push_back(token);
+    }
+    std::string name;
+    std::string value;
+    for (std::size_t index = 0; index < tokens.size(); ++index) {
+        if (tokens[index] == "name" && index + 1 < tokens.size()) {
+            name = tokens[index + 1];
+        }
+        if (tokens[index] == "value" && index + 1 < tokens.size()) {
+            value = tokens[index + 1];
+        }
+    }
+    if (name.empty() || value.empty()) {
+        return;
+    }
+    quiesce();
+    if (name == "Hash") {
+        const int megabytes = std::clamp(std::atoi(value.c_str()), 1, 32768);
+        settings_.hashMegabytes = megabytes;
+        manager_.resizeTable(static_cast<std::size_t>(megabytes));
+    } else if (name == "Threads") {
+        settings_.threads = std::clamp(std::atoi(value.c_str()), 1, 128);
+    } else if (name == "Aggression") {
+        settings_.aggression = std::clamp(std::atoi(value.c_str()), 0, 300);
+    } else if (name == "Contempt") {
+        settings_.contempt = std::clamp(std::atoi(value.c_str()), 0, 200);
+    } else if (name == "SacrificeBias") {
+        settings_.sacrificeBias = std::clamp(std::atoi(value.c_str()), 0, 300);
+    }
+}
+
+Move UciEngine::parseMove(const std::string& text) const {
+    std::string normalized = text;
+    for (char& character : normalized) {
+        character = static_cast<char>(std::tolower(static_cast<unsigned char>(character)));
+    }
+    MoveList list;
+    movegen::generateLegal(board_, list);
+    for (int index = 0; index < list.size; ++index) {
+        if (moveName(list.moves[static_cast<std::size_t>(index)]) == normalized) {
+            return list.moves[static_cast<std::size_t>(index)];
+        }
+    }
+    return Move::none();
+}
+
+void UciEngine::handlePosition(const std::string& line) {
+    quiesce();
+    std::istringstream stream(line);
+    std::string token;
+    stream >> token;
+    std::string setup;
+    if (!(stream >> setup)) {
+        return;
+    }
+    bool movesFollow = false;
+    if (setup == "startpos") {
+        board_.setStartPosition();
+        if (stream >> token) {
+            movesFollow = token == "moves";
+        }
+    } else if (setup == "fen") {
+        std::vector<std::string> fields;
+        while (stream >> token) {
+            if (token == "moves") {
+                movesFollow = true;
+                break;
+            }
+            fields.push_back(token);
+        }
+        if (fields.size() < 4) {
+            return;
+        }
+        std::string fenText;
+        for (std::size_t index = 0; index < fields.size(); ++index) {
+            if (index != 0) {
+                fenText.push_back(' ');
+            }
+            fenText += fields[index];
+        }
+        if (!board_.setFen(fenText)) {
+            board_.setStartPosition();
+            println("info string invalid fen");
+            return;
+        }
+    } else {
+        return;
+    }
+    if (!movesFollow) {
+        return;
+    }
+    std::string moveText;
+    while (stream >> moveText) {
+        const Move move = parseMove(moveText);
+        if (move.isNone()) {
+            break;
+        }
+        board_.makeMove(move);
+    }
+}
+
+void UciEngine::startSearch(const SearchLimits& limits) {
+    const Board root = board_;
+    const SearchSettings settings = settings_;
+    searchThread_ = std::thread([this, root, limits, settings]() {
+        const SearchResult result = manager_.search(root, limits, settings);
+        if (result.bestMove.isNone()) {
+            println("bestmove 0000");
+        } else {
+            println("bestmove " + moveName(result.bestMove));
+        }
+    });
+}
+
+void UciEngine::handleGo(const std::string& line) {
+    if (searchThread_.joinable()) {
+        quiesce();
+    }
+    SearchLimits limits;
+    limits.infinite = false;
+    std::istringstream stream(line);
+    std::string token;
+    stream >> token;
+    bool specified = false;
+    while (stream >> token) {
+        if (token == "depth") {
+            int value = 0;
+            if (stream >> value) {
+                limits.depth = std::clamp(value, 1, MaxSearchPly - 8);
+                specified = true;
+            }
+        } else if (token == "nodes") {
+            std::uint64_t value = 0;
+            if (stream >> value) {
+                limits.nodes = value;
+                specified = true;
+            }
+        } else if (token == "movetime") {
+            std::int64_t value = 0;
+            if (stream >> value) {
+                limits.movetimeMilliseconds = std::max<std::int64_t>(1, value);
+                specified = true;
+            }
+        } else if (token == "wtime") {
+            std::int64_t value = 0;
+            if (stream >> value) {
+                limits.whiteTimeMilliseconds = std::max<std::int64_t>(0, value);
+                specified = true;
+            }
+        } else if (token == "btime") {
+            std::int64_t value = 0;
+            if (stream >> value) {
+                limits.blackTimeMilliseconds = std::max<std::int64_t>(0, value);
+                specified = true;
+            }
+        } else if (token == "winc") {
+            std::int64_t value = 0;
+            if (stream >> value) {
+                limits.whiteIncrementMilliseconds = std::max<std::int64_t>(0, value);
+                specified = true;
+            }
+        } else if (token == "binc") {
+            std::int64_t value = 0;
+            if (stream >> value) {
+                limits.blackIncrementMilliseconds = std::max<std::int64_t>(0, value);
+                specified = true;
+            }
+        } else if (token == "movestogo") {
+            int value = 0;
+            if (stream >> value) {
+                limits.movesToGo = std::max(0, value);
+            }
+        } else if (token == "infinite") {
+            limits.infinite = true;
+            specified = true;
+        } else if (token == "ponder") {
+            limits.infinite = true;
+            specified = true;
+        }
+    }
+    if (!specified) {
+        limits.infinite = true;
+    }
+    startSearch(limits);
+}
+
+}
+```
+
+## `main.cpp`
+
+```cpp
+#include "bitboard.hpp"
+#include "datagen.hpp"
+#include "uci.hpp"
+
+#include <cstdlib>
+#include <iostream>
+#include <string>
+#include <thread>
+
+int main(int argc, char** argv) {
+    yace::initializeBitboards();
+    if (argc >= 5 && std::string(argv[1]) == "--datagen") {
+        const int threads = std::atoi(argv[2]);
+        const std::string bookPath = argv[3];
+        const std::string outputPath = argv[4];
+        return yace::datagen::run(threads, bookPath, outputPath);
+    }
+    if (argc >= 2) {
+        std::cerr << "usage: yace [--datagen <threads> <book.epd> <output.bin>]" << std::endl;
+        return 1;
+    }
+    yace::UciEngine engine;
+    std::thread reader([&engine]() { engine.readLoop(); });
+    reader.join();
+    return 0;
+}
+```
+
+## `incbin.h`
+
+```cpp
+#pragma once
+
+#ifndef INCBIN_H
+#define INCBIN_H
+
+#define INCBIN_STRINGIZE_INNER(value) #value
+#define INCBIN_STRINGIZE(value) INCBIN_STRINGIZE_INNER(value)
+#define INCBIN_JOIN_INNER(first, second) first##second
+#define INCBIN_JOIN(first, second) INCBIN_JOIN_INNER(first, second)
+#define INCBIN_SYMBOL(NAME, SUFFIX) INCBIN_JOIN(INCBIN_JOIN(INCBIN_PREFIX, NAME), SUFFIX)
+#define INCBIN_TEXT(NAME, SUFFIX) INCBIN_STRINGIZE(INCBIN_SYMBOL(NAME, SUFFIX))
+
+#ifndef INCBIN_PREFIX
+#define INCBIN_PREFIX g
+#endif
+
+#define INCBIN(NAME, FILENAME)                                                                  \
+    __asm__(".section .rodata\n"                                                               \
+            ".global " INCBIN_TEXT(NAME, Data) "\n"                                             \
+            ".balign 64\n"                                                                      \
+            INCBIN_TEXT(NAME, Data) ":\n"                                                       \
+            ".incbin \"" FILENAME "\"\n"                                                        \
+            ".global " INCBIN_TEXT(NAME, End) "\n"                                              \
+            ".balign 64\n"                                                                      \
+            INCBIN_TEXT(NAME, End) ":\n"                                                        \
+            ".global " INCBIN_TEXT(NAME, Size) "\n"                                             \
+            ".balign 8\n"                                                                       \
+            INCBIN_TEXT(NAME, Size) ":\n"                                                       \
+            ".int " INCBIN_TEXT(NAME, End) " - " INCBIN_TEXT(NAME, Data) "\n"                  \
+            ".text\n");                                                                         \
+    extern "C" const unsigned char INCBIN_SYMBOL(NAME, Data)[];                                \
+    extern "C" const unsigned char* const INCBIN_SYMBOL(NAME, End);                            \
+    extern "C" const unsigned int INCBIN_SYMBOL(NAME, Size)
+
+#endif
+```

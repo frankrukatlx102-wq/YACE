@@ -1,0 +1,9 @@
+*.log
+*.o
+*.obj
+*.pdb
+*.ilk
+*.exe.tmp
+training*.bin
+test*.bin
+yace_bootstrap.exe
