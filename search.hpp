@@ -29,9 +29,11 @@ struct SearchLimits {
 struct SearchSettings {
     int threads = 1;
     int hashMegabytes = 128;
-    int contempt = 85;
-    int aggression = 160;
-    int sacrificeBias = 100;
+    int contempt = 0;
+    int aggression = 0;
+    int sacrificeBias = 0;
+    int evalScale = 625;
+    bool planRerank = true;
 };
 
 struct SearchResult {
@@ -49,10 +51,16 @@ struct TranspositionEntry {
 
 static_assert(sizeof(TranspositionEntry) == 16);
 
+struct TranspositionBucket {
+    TranspositionEntry first;
+    TranspositionEntry second;
+};
+
+static_assert(sizeof(TranspositionBucket) == 32);
+
 struct TranspositionProbe {
     bool hit = false;
     int score = 0;
-    int evaluation = 0;
     int depth = 0;
     int bound = 0;
     int generation = 0;
@@ -67,11 +75,11 @@ public:
     void clear();
     void newSearch();
     [[nodiscard]] TranspositionProbe probe(std::uint64_t key) const;
-    void store(std::uint64_t key, Move move, int score, int evaluation, int depth, int bound);
+    void store(std::uint64_t key, Move move, int score, int depth, int bound);
     [[nodiscard]] int hashfull() const;
 
 private:
-    std::unique_ptr<TranspositionEntry[]> entries_;
+    std::unique_ptr<TranspositionBucket[]> buckets_;
     std::size_t count_ = 0;
     std::size_t mask_ = 0;
     std::uint8_t generation_ = 0;

@@ -2,7 +2,7 @@
 
 > **Name and provenance notice.** This repository is **YACE — Yet Another Chess Engine**, a new independent engine. It is **not** the early-2000s chess engine also called **Yace** / **YACE**, including the old engine sometimes referred to as **IPZ 2000**. It is not derived from that engine, shares no code or NNUE weights with it, and is not affiliated with its author. The search, board code, UCI layer, datagen, and NNUE integration here are the implementation in this repository. The only third-party material is documented in `THIRD_PARTY_NOTICES.md`.
 
-YACE is a native Windows x64 C++20 UCI chess engine with a 768 -> 512 x2 -> 1 SCReLU NNUE and an aggressive root-side evaluation. It builds as a single `yace.exe` with no runtime files. Current version: **1.1.0**.
+YACE is a native Windows x64 C++20 UCI chess engine with a 768 -> 512 x2 -> 1 SCReLU NNUE and an aggressive root-side evaluation. It builds as a single `yace.exe` with no runtime files. Current version: **1.2.0**.
 
 ## Toolchain
 
@@ -34,9 +34,12 @@ Options:
 | --- | ---: | ---: | --- |
 | Hash | 128 | 1..32768 | Transposition table size in MiB |
 | Threads | 1 | 1..128 | Lazy SMP search threads |
-| Aggression | 160 | 0..300 | King-attack and initiative scale |
-| Contempt | 85 | 0..200 | Draw avoidance for the root side, in centipawns |
-| SacrificeBias | 100 | 0..300 | Compensation bonus when the root side is material down |
+| Aggression | 0 | 0..300 | King-attack and initiative scale |
+| Contempt | 0 | 0..200 | Draw avoidance for the root side, in centipawns |
+| SacrificeBias | 0 | 0..300 | Compensation bonus when the root side is material down |
+| EvalScale | 625 | 200..2000 | Static evaluation scale in permille |
+| PlanRerank | 1 | 0..1 | Prefer pawn breaks, rook-file plans and queen-side pressure among near-equal root moves |
+| Clear Hash | button | - | Clear the transposition table |
 
 Supported commands include `uci`, `isready`, `ucinewgame`, `position startpos|fen ... moves ...`, `go wtime btime winc binc movestogo depth nodes movetime infinite ponder`, `stop`, and `quit`. A dedicated `std::getline` reader thread keeps `stop`, `quit`, and `isready` responsive while search runs.
 
@@ -68,11 +71,15 @@ Piece nibble values are 0..11 in the order White P,N,B,R,Q,K and Black p,n,b,r,q
 - Zobrist hashing with incremental castling, en-passant, and side keys.
 - Legal move generation with direct check, pin, en-passant, and castling validation.
 - Incremental NNUE accumulators with AVX2 saturating updates.
-- Lazy SMP, 16-byte atomic TT entries, PVS, aspiration windows, null-move pruning, reverse futility pruning, futility pruning, late-move reductions, selective SEE pruning, singular extensions, check extensions, killers, countermoves, capture history, continuation history, and gravity history.
+- Embedded Leorik 3.1 512HL network (MIT) evaluated at scale 625; see `THIRD_PARTY_NOTICES.md` for provenance.
+- Mop-up evaluation for lopsided endgames, so won positions are converted instead of drifting into the 50-move rule.
+- Lazy SMP, two-entry 32-byte atomic TT buckets with 16-bit key fingerprints, PVS, aspiration windows, null-move pruning, reverse futility pruning, futility pruning, late-move reductions, SEE pruning, singular extensions, check extensions, killers, countermoves, capture history, continuation history, and gravity history.
+- Root plan rerank: among moves within a small score margin, prefer pawn breaks, rook-file opening, rook activation, passed-pawn pushes and queen-side pressure; penalise immediate piece retreats.
+- Correction history option, 50-move-aware TT keys and mate-score validation before an early mate stop.
 - Partially asymmetrical root evaluation: attack, pawn-storm, open-line, complexity, sacrifice compensation, and anti-queen-trade bonuses are applied only for the root side.
 - Perft verification: start position depth 5 = 4,865,609; Kiwipete depth 4 = 4,085,603; standard perft suite passes at the depths in the project notes.
 
-The 2750-2800 Elo figure is the design target for the search and aggression stack. It is not a measured CCRL/CEGT result from this workspace; use a controlled match for independent validation.
+No external CCRL/CEGT rating has been measured for 1.2.0. In local self-play it is roughly 80-150 Elo stronger than 1.1.0 depending on time control and thread count; use a controlled match for independent validation.
 
 ## Files
 

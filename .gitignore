@@ -7,3 +7,5 @@
 training*.bin
 test*.bin
 yace_bootstrap.exe
+config.json
+*.pgn

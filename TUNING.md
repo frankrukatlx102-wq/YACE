@@ -5,11 +5,9 @@
 - Intel Core i5-9300H, 4 physical cores / 8 logical processors
 - 16 GB RAM
 - Windows x64
-- YACE 1.1.0, embedded 768 -> 512 x2 -> 1 SCReLU NNUE
+- YACE 1.2.0, embedded 768 -> 512 x2 -> 1 SCReLU Leorik 512HL network
 
 ## Best known settings for score
-
-These are the settings that maximize practical strength on the test machine.
 
 ```text
 Hash          512
@@ -17,58 +15,97 @@ Threads       4
 Aggression    0
 Contempt      0
 SacrificeBias 0
+EvalScale     625
+PlanRerank    1
 ```
 
-Use a fixed 2500 ms per move, or a time control with at least 2500 ms of base thinking time per move. A strong external opening book is preferable to random opening positions.
+Use a fixed 2400-2500 ms per move, or a time control with at least 2500 ms of base thinking time per move. The engine reserves about 5 percent of a fixed movetime for communication and plan verification, so a 2500 ms movetime normally produces a bestmove before 2450 ms.
 
-Do not use 8 threads on this 4-core/8-thread CPU for maximum depth. Benchmarks at 1 s from the start position:
+Do not use 8 threads on this 4-core/8-thread CPU for maximum depth.
+
+## Measured depth at 1 s, 512 MB
+
+Start position:
 
 | Threads | Completed depth | Nodes |
 |---:|---:|---:|
-| 1 | 11 | 1.34M |
-| 2 | 11 | 1.47M |
-| 4 | 12 | 3.45M |
-| 8 | 11 | 3.54M |
+| 1 | 13 | 616K |
+| 2 | 14 | 1.29M |
+| 4 | 14 | 1.86M |
+| 8 | 14 | 2.45M |
 
-## Aggression compromise
+Other positions at 1 s with 4 threads: Kiwipete depth 11, endgame depth 22. The endgame depth is clearly above the 1.1.0 figure because of the higher search selectivity and the Leorik network.
 
-If the aggressive character matters more than the last few percent of Elo:
+## Strength comparison with 1.1.0
 
-```text
-Hash          512
-Threads       4
-Aggression    80
-Contempt      30
-SacrificeBias 50
-```
+- Search-only rebuild (before the network and plan changes): +83 Elo over 1.1.0, 140 games, 5+0.05, 1 thread, 64 MB, `book.epd`.
+- Full 1.2.0 versus 1.1.0: 70.6 percent, +152 Elo, 80 games, 5+0.05, 4 threads, 256 MB. 1.1.0 forfeited 18 games on time with its old 1/20 clock reserve; the score without timeouts is closer to even, so the +152 figure is not a pure strength estimate.
+- The honest single-thread search/evaluation gain is about +80 Elo; the rest is time-management robustness and the network.
 
-The current aggressive Chess Lab profile (Aggression 210, Contempt 120, SacrificeBias 200) is a style profile, not a maximum-score profile. In a 60-position WAC sample at depth 10, Aggression 0 and the default aggressive settings both scored 58/60, but the competitive settings were faster. The difference is primarily in practical game risk, not tactical recognition.
+## Network comparison
+
+All matches used the same search build, `PlanRerank 0`, 1 thread, `book.epd`.
+
+| Match | Result |
+|---|---|
+| Leorik 512 at EvalScale 1000 vs Maelstrom 512 | -83 +/- 40 Elo (140 games, 5+0.05) |
+| Leorik 512 at EvalScale 625 vs Maelstrom 512 | +17 +/- 36 Elo (140 games, 5+0.05) |
+| Leorik 512 at EvalScale 625 vs Maelstrom 512 | +38 +/- 48 Elo (100 games, 10+0.1) |
+
+The raw Leorik output is WDL-calibrated and is far too large for YACE's pruning margins. Scale 625 is the value used by default. `EvalScale` remains a UCI option so other networks can be tried without a rebuild.
+
+## Mate reliability
+
+100 mate-in-2 positions from `mate-in-2.epd`, depth 10, 1 thread:
+
+| Version | Claimed mates | PV-verified mates |
+|---|---:|---:|
+| 1.1.0 | 88 | 66 |
+| 1.2.0 | 89 | 88 |
+
+The 1.1.0 early mate stop accepted unconfirmed mate scores. 1.2.0 requires the same mate score to repeat at a greater depth than the mate distance.
+
+## Tactical suites
+
+WAC-60, 4 threads, 512 MB:
+
+| Depth | Score |
+|---:|---:|
+| 10 | 56/60 |
+| 12 | 56/60 |
+
+WAC-60, 1 thread, 256 MB: 56/60 at depth 10 and 12.
+
+## Endgame conversion
+
+At 100 ms per move, 1 thread:
+
+| Endgame | Moves to mate |
+|---|---:|
+| KQK | 19 |
+| KRK | 37 |
+| KQK (different square) | 19 |
+
+The mop-up term drives the losing king to the edge and brings the stronger king closer only when the stronger side has no pawns and the weaker side has at most a minor piece of material.
 
 ## Drofa 4.1 comparison
 
-Drofa 4.1.0 (`Drofa_popcnt.exe`) is an approximately 3244 CCRL Blitz engine. It is substantially stronger in search depth and endgame play than YACE 1.0/1.1.0.
+Drofa 4.1.0 (`Drofa_popcnt.exe`) is an approximately 3244 CCRL Blitz engine. Five games of a six-game match at 2500 ms per move with 4 threads and 512 MB per engine were completed before the session was restarted:
 
-A maximum-level diagnostic at 2500 ms per move, with YACE on 4 threads / 512 MB and Drofa on 4 threads / 512 MB, produced:
+| Game | Colours | Result |
+|---|---|---|
+| 1 | YACE White | Draw by repetition |
+| 2 | YACE Black | Drofa won by mate |
+| 4 | YACE Black | YACE won on time (Drofa overran 109 ms) |
+| 5 | YACE White | Drofa won by mate |
 
-| Engine | Typical completed depth | Typical nodes per move |
-|---|---:|---:|
-| YACE | 12-14 | 3M-6M |
-| Drofa | 19-22 | 6M-7M |
+The meaningful result is the draw with White; Drofa remains clearly stronger at equal maximum settings. Typical middlegame depth was 15-16 for YACE and 19-22 for Drofa. The gap has narrowed from the 12-14 of 1.1.0, but not enough for a 5/5 target.
 
-The Ruy Lopez diagnostic reached 32 plies with YACE still in the game, but Drofa was already six to eight plies deeper and held the practical initiative. The same depth gap was visible in the 200 ms and 1000 ms probes.
+A 5/5 score against Drofa at equal maximum settings is still not a credible claim. The engine has gained roughly 80 Elo of search strength and a better network, but Drofa remains deeper and stronger in the endgame. A handicap (fewer Drofa threads, less hash, less time, or a lower Chess Lab level) is still required for a 5/5 target.
 
-A 5/5 score against Drofa 4.1 at equal maximum settings was not achieved. It is not a credible claim for the current search. The engine needs a major search/search-selectivity improvement, not just a UCI option change, before that target is realistic.
+## Chess Lab settings
 
-## What would be needed for 5/5 vs Drofa maximum
-
-- A search-selectivity and move-ordering rewrite on the level of the Maelstrom/Drofa search, or
-- a deliberate handicap for Drofa: fewer threads, less hash, less time, or a lower Chess Lab level.
-
-Without a handicap, setting Drofa to 1 thread and default hash is still not enough: Drofa's depth 20+ at 2500 ms remains above YACE's 12-14.
-
-## Chess Lab settings changed
-
-`C:\AI OPENCODE\CHESSPRACTICE\data\settings.json` now uses the competitive YACE profile:
+`C:\AI OPENCODE\CHESSPRACTICE\data\settings.json` should use:
 
 ```json
 "yace": {
@@ -76,8 +113,10 @@ Without a handicap, setting Drofa to 1 thread and default hash is still not enou
   "Threads": "4",
   "Aggression": "0",
   "Contempt": "0",
-  "SacrificeBias": "0"
+  "SacrificeBias": "0",
+  "EvalScale": "625",
+  "PlanRerank": "1"
 }
 ```
 
-The previous aggressive profile was saved as `settings.json.yace-aggressive.bak`. To restore it, copy the backup over `settings.json` while Chess Lab is not running.
+The previous aggressive profile remains in `settings.json.yace-aggressive.bak`.

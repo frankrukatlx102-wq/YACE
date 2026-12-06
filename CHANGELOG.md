@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.2.0
+
+- Replaced the Maelstrom network with the MIT-licensed Leorik 3.1 512HL network (SHA-256 `2762E7E0...833CA2`) evaluated at `EvalScale 625`; this also removes the Leela ODbL attribution burden.
+- Fixed SEE attacker reuse, the king-zone colour test, the null-move move-stack entry, the qsearch static-eval leak, and the mate-score early-stop threshold.
+- Added two-entry 32-byte TT buckets with 16-bit key fingerprints, TT-move legality checks, depth-preserving replacement, and 50-move-aware TT keys. Mate scores that cannot finish inside the 50-move rule are downgraded.
+- Search selectivity: tighter late-move pruning, narrower pruning exemptions, history-scaled LMR, smaller king-zone ordering bonuses, root previous-best ordering, a qsearch ply cap, and bounded check/single-reply extensions.
+- Added the root plan rerank (`PlanRerank`, default on): among near-equal root moves, prefer pawn breaks, rook-file opening, rook activation, passed-pawn pushes and queen-side pressure; penalise immediate piece retreats.
+- Added mop-up evaluation for lopsided endgames so won positions are converted instead of drifting into the 50-move rule.
+- Time management now reserves 1/45 of the remaining clock and caps the hard limit at about three times the soft limit; this eliminated blitz forfeits in self-play.
+- Defaults changed to `Aggression 0`, `Contempt 0`, `SacrificeBias 0`; added `EvalScale`, `PlanRerank`, `Clear Hash`, and multi-word UCI option parsing.
+- Search-only rebuild versus 1.1.0: +83 Elo (140 games, 5+0.05, 1 thread). Full 1.2.0 versus 1.1.0: 70.6%, +152 Elo (80 games, 5+0.05, 4 threads, 256 MB); 1.1.0 forfeited 18 games on time.
+- Leorik 512 at scale 625 versus Maelstrom 512: +38 +/- 48 Elo (100 games, 10+0.1).
+- Mate-in-2 sample of 100 at depth 10: 88 of 89 claimed mates verified through the PV, versus 66 of 88 in 1.1.0. WAC-60 depth 12: 56/60.
+
 ## 1.1.0
 
 - Raised the clock budget from the old conservative 1/30 split to a 1/20 soft target with a larger hard cap.

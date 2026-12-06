@@ -16,9 +16,11 @@ namespace yace {
 UciEngine::UciEngine() {
     settings_.threads = 1;
     settings_.hashMegabytes = 128;
-    settings_.contempt = 85;
-    settings_.aggression = 160;
-    settings_.sacrificeBias = 100;
+    settings_.contempt = 0;
+    settings_.aggression = 0;
+    settings_.sacrificeBias = 0;
+    settings_.evalScale = 625;
+    settings_.planRerank = true;
     board_.setStartPosition();
     manager_.resizeTable(128);
     manager_.setInfoSink([this](const std::string& text) { println(text); });
@@ -84,13 +86,16 @@ void UciEngine::handleCommand(const std::string& line) {
 }
 
 void UciEngine::handleUci() {
-    println("id name YACE 1.1.0");
+    println("id name YACE 1.2.0");
     println("id author YACE contributors");
     println("option name Hash type spin default 128 min 1 max 32768");
     println("option name Threads type spin default 1 min 1 max 128");
-    println("option name Aggression type spin default 160 min 0 max 300");
-    println("option name Contempt type spin default 85 min 0 max 200");
-    println("option name SacrificeBias type spin default 100 min 0 max 300");
+    println("option name Aggression type spin default 0 min 0 max 300");
+    println("option name Contempt type spin default 0 min 0 max 200");
+    println("option name SacrificeBias type spin default 0 min 0 max 300");
+    println("option name EvalScale type spin default 625 min 200 max 2000");
+    println("option name PlanRerank type spin default 1 min 0 max 1");
+    println("option name Clear Hash type button");
     println("uciok");
 }
 
@@ -101,20 +106,44 @@ void UciEngine::handleSetOption(const std::string& line) {
     while (stream >> token) {
         tokens.push_back(token);
     }
+    auto join = [&tokens](std::size_t first, std::size_t last) {
+        std::string result;
+        for (std::size_t index = first; index < last; ++index) {
+            if (!result.empty()) {
+                result += ' ';
+            }
+            result += tokens[index];
+        }
+        return result;
+    };
     std::string name;
     std::string value;
+    std::size_t nameBegin = tokens.size();
+    std::size_t valueBegin = tokens.size();
     for (std::size_t index = 0; index < tokens.size(); ++index) {
-        if (tokens[index] == "name" && index + 1 < tokens.size()) {
-            name = tokens[index + 1];
-        }
-        if (tokens[index] == "value" && index + 1 < tokens.size()) {
-            value = tokens[index + 1];
+        if (tokens[index] == "name") {
+            nameBegin = index + 1;
+        } else if (tokens[index] == "value") {
+            valueBegin = index + 1;
         }
     }
-    if (name.empty() || value.empty()) {
+    if (valueBegin < tokens.size()) {
+        name = join(nameBegin, valueBegin - 1);
+        value = join(valueBegin, tokens.size());
+    } else if (nameBegin < tokens.size()) {
+        name = join(nameBegin, tokens.size());
+    }
+    if (name.empty()) {
         return;
     }
     quiesce();
+    if (name == "Clear Hash") {
+        manager_.clearTable();
+        return;
+    }
+    if (value.empty()) {
+        return;
+    }
     if (name == "Hash") {
         const int megabytes = std::clamp(std::atoi(value.c_str()), 1, 32768);
         settings_.hashMegabytes = megabytes;
@@ -127,6 +156,10 @@ void UciEngine::handleSetOption(const std::string& line) {
         settings_.contempt = std::clamp(std::atoi(value.c_str()), 0, 200);
     } else if (name == "SacrificeBias") {
         settings_.sacrificeBias = std::clamp(std::atoi(value.c_str()), 0, 300);
+    } else if (name == "EvalScale") {
+        settings_.evalScale = std::clamp(std::atoi(value.c_str()), 200, 2000);
+    } else if (name == "PlanRerank") {
+        settings_.planRerank = std::clamp(std::atoi(value.c_str()), 0, 1) != 0;
     }
 }
 

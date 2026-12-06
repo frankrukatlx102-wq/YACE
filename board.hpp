@@ -150,6 +150,11 @@ public:
         return undoCount_;
     }
 
+    [[nodiscard]] Move previousMove(int back = 1) const noexcept {
+        const int index = undoCount_ - back;
+        return index >= 0 ? undo_[static_cast<std::size_t>(index)].move : Move::none();
+    }
+
 private:
     void clear() noexcept;
     void addPiece(Piece piece, Square square) noexcept;
