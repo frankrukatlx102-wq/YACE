@@ -40,9 +40,10 @@ struct ZobristTables {
     }
 };
 
+const ZobristTables gZobristTables;
+
 const ZobristTables& zobrist() noexcept {
-    static const ZobristTables tables;
-    return tables;
+    return gZobristTables;
 }
 
 }
@@ -533,60 +534,50 @@ bool Board::isLegal(Move move) const noexcept {
 }
 
 bool Board::givesCheck(Move move) const noexcept {
-    const Color us = side_;
-    const Color them = opposite(us);
-    const Square enemyKing = kingSquare(them);
     const Square from = move.from();
     const Square to = move.to();
-    const Piece moving = pieceOn(from);
+    if (!isValidSquare(from) || !isValidSquare(to)) {
+        return false;
+    }
+    const Piece moving = board_[static_cast<std::size_t>(from)];
     if (moving == Empty) {
         return false;
     }
-    const bool isEnPassant = move.flag() == EnPassantCapture;
-    const Square capturedSquare = isEnPassant
-        ? static_cast<Square>(static_cast<int>(to) + (us == White ? -8 : 8))
-        : to;
+    const Color us = side_;
+    const Square enemyKing = kingSquare(opposite(us));
+    const Bitboard enemyKingBit = squareBit(enemyKing);
     const Bitboard fromBit = squareBit(from);
     const Bitboard toBit = squareBit(to);
-    const Bitboard capturedBit = move.isCapture() ? squareBit(capturedSquare) : 0;
+    const bool enPassant = move.flag() == EnPassantCapture;
+    const Square capturedSquare = enPassant
+        ? static_cast<Square>(static_cast<int>(to) + (us == White ? -8 : 8))
+        : to;
     Bitboard occupancy = occupancy_;
     occupancy &= ~fromBit;
-    occupancy &= ~capturedBit;
+    if (move.isCapture()) {
+        occupancy &= ~squareBit(capturedSquare);
+    }
     occupancy |= toBit;
 
-    Bitboard ownPawns = pieces(us, Pawn);
-    Bitboard ownKnights = pieces(us, Knight);
-    Bitboard ownBishops = pieces(us, Bishop);
-    Bitboard ownRooks = pieces(us, Rook);
-    Bitboard ownQueens = pieces(us, Queen);
-    Bitboard ownKing = pieces(us, King);
-    Bitboard* target = nullptr;
-    const PieceType movingType = typeOf(moving);
-    switch (movingType) {
-    case Pawn: target = &ownPawns; break;
-    case Knight: target = &ownKnights; break;
-    case Bishop: target = &ownBishops; break;
-    case Rook: target = &ownRooks; break;
-    case Queen: target = &ownQueens; break;
-    case King: target = &ownKing; break;
-    default: break;
+    const PieceType placedType = move.isPromotion() ? move.promotionType() : typeOf(moving);
+    if (placedType == Pawn && (pawnAttacks(us, to) & enemyKingBit) != 0) {
+        return true;
     }
-    if (target != nullptr) {
-        *target &= ~fromBit;
+    if (placedType == Knight && (knightAttacks(to) & enemyKingBit) != 0) {
+        return true;
     }
-    PieceType placedType = movingType;
-    if (move.isPromotion()) {
-        placedType = move.promotionType();
+    const bool sliderPlaced = placedType == Bishop || placedType == Rook || placedType == Queen;
+    if (!move.isCastle() && !(sliderPlaced && lineSquares(enemyKing, to) != 0)
+        && lineSquares(enemyKing, from) == 0) {
+        return false;
     }
-    switch (placedType) {
-    case Pawn: ownPawns |= toBit; break;
-    case Knight: ownKnights |= toBit; break;
-    case Bishop: ownBishops |= toBit; break;
-    case Rook: ownRooks |= toBit; break;
-    case Queen: ownQueens |= toBit; break;
-    case King: ownKing |= toBit; break;
-    default: break;
-    }
+
+    Bitboard ownBishops = (pieceOccupancy_[static_cast<std::size_t>(us)][static_cast<std::size_t>(Bishop)] & ~fromBit)
+                        | (placedType == Bishop ? toBit : 0);
+    Bitboard ownRooks = (pieceOccupancy_[static_cast<std::size_t>(us)][static_cast<std::size_t>(Rook)] & ~fromBit)
+                      | (placedType == Rook ? toBit : 0);
+    const Bitboard ownQueens = (pieceOccupancy_[static_cast<std::size_t>(us)][static_cast<std::size_t>(Queen)] & ~fromBit)
+                             | (placedType == Queen ? toBit : 0);
     if (move.isCastle()) {
         const Square rookFrom = move.flag() == KingCastle
             ? static_cast<Square>(relativeSquare(us, h1))
@@ -594,25 +585,11 @@ bool Board::givesCheck(Move move) const noexcept {
         const Square rookTo = move.flag() == KingCastle
             ? static_cast<Square>(relativeSquare(us, f1))
             : static_cast<Square>(relativeSquare(us, d1));
-        ownRooks &= ~squareBit(rookFrom);
-        ownRooks |= squareBit(rookTo);
-    }
-
-    const Bitboard kingBit = squareBit(enemyKing);
-    if (placedType == Pawn && (pawnAttacks(us, to) & kingBit) != 0) {
-        return true;
-    }
-    if (placedType == Knight && (knightAttacks(to) & kingBit) != 0) {
-        return true;
-    }
-    if (placedType == Bishop && (bishopAttacks(to, occupancy) & kingBit) != 0) {
-        return true;
-    }
-    if (placedType == Rook && (rookAttacks(to, occupancy) & kingBit) != 0) {
-        return true;
-    }
-    if (placedType == Queen && (queenAttacks(to, occupancy) & kingBit) != 0) {
-        return true;
+        const Bitboard rookFromBit = squareBit(rookFrom);
+        const Bitboard rookToBit = squareBit(rookTo);
+        ownRooks = (ownRooks & ~rookFromBit) | rookToBit;
+        occupancy &= ~rookFromBit;
+        occupancy |= rookToBit;
     }
     if ((bishopAttacks(enemyKing, occupancy) & (ownBishops | ownQueens)) != 0) {
         return true;

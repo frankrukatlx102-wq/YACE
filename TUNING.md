@@ -14,6 +14,23 @@ Defense        Auto
 
 `Opening` and `Defense` accept the option names exactly as printed by `uci`; `Auto` lets the book choose. `Opening Alien_Gambit` follows the White side of the Caro-Kann Alien Gambit (1.e4 c6 2.d4 d5 3.Nc3 dxe4 4.Nxe4 Nf6 5.Ng5 h6 6.Nxf7 Kxf7 7.Nf3, including the 7...c5 main line and the 7...Bg4 / 7...Bf5 traps); if Black deviates the book falls back to its general choices and then to search. In Chess Lab the Play setup exposes the same choices per game, and stored defaults can be edited from the Engines page. Setting `OwnBook false` removes book moves entirely for benching or match testing; use `OwnBook false` in matches so book choices do not affect engine comparisons. The book does not change the search or evaluation of 1.2.0, and `go infinite` / `go ponder` bypass it.
 
+## Thinking modes
+
+`ThinkMode` selects a thinking style; `ThinkDepth` and `ThinkTime` add optional explicit ceilings (0 = mode default):
+
+| ThinkMode | Time scale | Depth cap | Time cap | Use |
+| --- | ---: | ---: | ---: | --- |
+| Auto | 100% | none | none | Default, identical to the normal search |
+| Instant | 10% | 6 | 250 ms | Bullet / instant replies |
+| Fast | 35% | 12 | 1200 ms | Quick blitz-style play |
+| Balanced | 100% | none | none | Same as Auto |
+| Deep | 200% | none | none | More analysis per move |
+| Maximum | 400% | none | none | Longest thinking within the remaining clock |
+
+The mode scales both `go movetime` and clock budgets; `ThinkTime` caps the scaled result, and the clock branch never exceeds `timeLeft - 30 ms`. Explicit `go depth` is capped by the effective depth cap. `go ponder` ignores all mode limits; `go infinite` only honors an explicit `ThinkTime`/`ThinkDepth`. `Auto` with `ThinkDepth 0` and `ThinkTime 0` reproduces the previous behavior, so use it for matches and benchmarks. In Chess Lab the Play setup exposes the mode and both limits per game for YACE; analysis resets them to `Auto` / `0` / `0`.
+
+Measured with `go movetime` and `OwnBook false` at 1 thread, 32 MB hash, on the middlegame position `r1bq1rk1/pp2bppp/2n1pn2/2pp4/3P4/2N1PN2/PP2BPPP/R1BQ1RK1 w - - 0 1`: `Instant` completes depth 6 in about 13 ms, `Fast` completes depth 9 in about 97 ms for a 600 ms movetime, `Auto` completes depth 12 in about 300 ms of search, `Deep` 200% and `Maximum` 400% scale 300 ms of movetime to about 600 ms and 1200 ms respectively. Actual move time can be slightly shorter than the budget because iterative deepening stops at the end of the last completed depth.
+
 ## Hardware used
 
 - Intel Core i5-9300H, 4 physical cores / 8 logical processors

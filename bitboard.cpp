@@ -199,9 +199,10 @@ void initializeRays() noexcept {
 
 namespace detail {
 
+AttackTables gAttackTables;
+
 AttackTables& attacks() noexcept {
-    static AttackTables tables;
-    return tables;
+    return gAttackTables;
 }
 
 }

@@ -42,20 +42,20 @@ Network makeFallbackNetwork() {
     return network;
 }
 
-const Network& activeNetwork() {
+const Network* gActiveNetwork = nullptr;
+
+const Network& activeNetwork() noexcept {
+    if (gActiveNetwork == nullptr) {
 #ifdef USE_EMBEDDED_NET
-    static const Network* embedded = []() -> const Network* {
         if (gEmbeddedNetSize >= NetworkSize) {
-            return reinterpret_cast<const Network*>(gEmbeddedNetData);
+            gActiveNetwork = reinterpret_cast<const Network*>(gEmbeddedNetData);
+            return *gActiveNetwork;
         }
-        return nullptr;
-    }();
-    if (embedded != nullptr) {
-        return *embedded;
-    }
 #endif
-    static const Network fallback = makeFallbackNetwork();
-    return fallback;
+        static const Network fallback = makeFallbackNetwork();
+        gActiveNetwork = &fallback;
+    }
+    return *gActiveNetwork;
 }
 
 const int16_t* featureRow(const Network& network, int index) noexcept {

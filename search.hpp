@@ -24,6 +24,7 @@ struct SearchLimits {
     std::int64_t blackIncrementMilliseconds = 0;
     int movesToGo = 0;
     bool infinite = false;
+    bool ponder = false;
 };
 
 struct SearchSettings {
@@ -39,6 +40,9 @@ struct SearchSettings {
     int bookVariety = 25;
     std::string opening = "Auto";
     std::string defense = "Auto";
+    std::string thinkMode = "Auto";
+    int thinkDepth = 0;
+    int thinkTime = 0;
 };
 
 struct SearchResult {
@@ -107,7 +111,7 @@ private:
     bool shouldStop() noexcept;
     void addNodes(std::uint64_t count) noexcept;
     void publish(const std::string& text);
-    void prepareTiming(const Board& root, const SearchLimits& limits);
+    void prepareTiming(const Board& root, const SearchLimits& limits, double timeScale, int timeCapMs);
 
     TranspositionTable table_;
     std::atomic<bool> stop_{false};

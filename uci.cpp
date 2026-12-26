@@ -27,6 +27,9 @@ UciEngine::UciEngine() {
     settings_.bookVariety = 25;
     settings_.opening = "Auto";
     settings_.defense = "Auto";
+    settings_.thinkMode = "Auto";
+    settings_.thinkDepth = 0;
+    settings_.thinkTime = 0;
     board_.setStartPosition();
     manager_.resizeTable(128);
     manager_.setInfoSink([this](const std::string& text) { println(text); });
@@ -92,7 +95,7 @@ void UciEngine::handleCommand(const std::string& line) {
 }
 
 void UciEngine::handleUci() {
-    println("id name YACE 1.3.1");
+    println("id name YACE 1.4.0");
     println("id author YACE contributors");
     println("option name Hash type spin default 128 min 1 max 32768");
     println("option name Threads type spin default 1 min 1 max 128");
@@ -116,6 +119,9 @@ void UciEngine::handleUci() {
         defenseLine += option.id;
     }
     println(defenseLine);
+    println("option name ThinkMode type combo default Auto var Auto var Instant var Fast var Balanced var Deep var Maximum");
+    println("option name ThinkDepth type spin default 0 min 0 max 64");
+    println("option name ThinkTime type spin default 0 min 0 max 300000");
     println("option name Clear Hash type button");
     println("uciok");
 }
@@ -198,6 +204,28 @@ void UciEngine::handleSetOption(const std::string& line) {
         settings_.opening = value;
     } else if (name == "Defense") {
         settings_.defense = value;
+    } else if (name == "ThinkMode") {
+        std::string lowered = value;
+        for (char& character : lowered) {
+            character = static_cast<char>(std::tolower(static_cast<unsigned char>(character)));
+        }
+        if (lowered == "instant") {
+            settings_.thinkMode = "Instant";
+        } else if (lowered == "fast") {
+            settings_.thinkMode = "Fast";
+        } else if (lowered == "balanced") {
+            settings_.thinkMode = "Balanced";
+        } else if (lowered == "deep") {
+            settings_.thinkMode = "Deep";
+        } else if (lowered == "maximum") {
+            settings_.thinkMode = "Maximum";
+        } else {
+            settings_.thinkMode = "Auto";
+        }
+    } else if (name == "ThinkDepth") {
+        settings_.thinkDepth = std::clamp(std::atoi(value.c_str()), 0, 64);
+    } else if (name == "ThinkTime") {
+        settings_.thinkTime = std::clamp(std::atoi(value.c_str()), 0, 300000);
     }
 }
 
@@ -358,6 +386,7 @@ void UciEngine::handleGo(const std::string& line) {
             specified = true;
         } else if (token == "ponder") {
             limits.infinite = true;
+            limits.ponder = true;
             specified = true;
         }
     }

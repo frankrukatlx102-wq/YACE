@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -68,6 +69,94 @@ std::string scoreText(int score) {
         return "mate " + std::to_string(-(MateScore + score + 1) / 2);
     }
     return "cp " + std::to_string(score);
+}
+
+void sortScored(std::array<ScoredMove, MaxMoves>& moves, int count) noexcept {
+    for (int index = 1; index < count; ++index) {
+        const ScoredMove key = moves[static_cast<std::size_t>(index)];
+        int position = index - 1;
+        while (position >= 0 && moves[static_cast<std::size_t>(position)].score < key.score) {
+            moves[static_cast<std::size_t>(position + 1)] = moves[static_cast<std::size_t>(position)];
+            --position;
+        }
+        moves[static_cast<std::size_t>(position + 1)] = key;
+    }
+}
+
+struct QMove {
+    Move move;
+    int score;
+    PieceType victim;
+    bool check;
+};
+
+void sortQMoves(std::array<QMove, MaxMoves>& moves, int count) noexcept {
+    for (int index = 1; index < count; ++index) {
+        const QMove key = moves[static_cast<std::size_t>(index)];
+        int position = index - 1;
+        while (position >= 0 && moves[static_cast<std::size_t>(position)].score < key.score) {
+            moves[static_cast<std::size_t>(position + 1)] = moves[static_cast<std::size_t>(position)];
+            --position;
+        }
+        moves[static_cast<std::size_t>(position + 1)] = key;
+    }
+}
+
+const std::array<std::array<int, 64>, 64>& lmrTable() noexcept {
+    static const std::array<std::array<int, 64>, 64> table = []() {
+        std::array<std::array<int, 64>, 64> result{};
+        for (int depth = 1; depth < 64; ++depth) {
+            for (int played = 1; played < 64; ++played) {
+                const double value = 1.0 + std::log(static_cast<double>(depth))
+                                   * std::log(static_cast<double>(played)) / 2.1;
+                result[static_cast<std::size_t>(depth)][static_cast<std::size_t>(played)] =
+                    static_cast<int>(value);
+            }
+        }
+        return result;
+    }();
+    return table;
+}
+
+struct ThinkProfile {
+    const char* name;
+    double timeScale;
+    int maxDepth;
+    int maxTimeMilliseconds;
+};
+
+ThinkProfile resolveThinkProfile(const std::string& requested) {
+    std::string lowered;
+    lowered.reserve(requested.size());
+    for (const char character : requested) {
+        lowered.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(character))));
+    }
+    if (lowered == "instant") {
+        return {"Instant", 0.10, 6, 250};
+    }
+    if (lowered == "fast") {
+        return {"Fast", 0.35, 12, 1200};
+    }
+    if (lowered == "balanced") {
+        return {"Balanced", 1.0, 0, 0};
+    }
+    if (lowered == "deep") {
+        return {"Deep", 2.0, 0, 0};
+    }
+    if (lowered == "maximum") {
+        return {"Maximum", 4.0, 0, 0};
+    }
+    return {"Auto", 1.0, 0, 0};
+}
+
+int combineCap(int first, int second) noexcept {
+    if (first <= 0) {
+        return second > 0 ? second : 0;
+    }
+    if (second <= 0) {
+        return first;
+    }
+    return std::min(first, second);
 }
 
 }
@@ -330,10 +419,7 @@ void SearchWorker::orderRootMoves(Move ttMove) {
         }
         scored[static_cast<std::size_t>(index)] = {move, score};
     }
-    std::stable_sort(scored.begin(), scored.begin() + rootCount_,
-                     [](const ScoredMove& first, const ScoredMove& second) {
-                         return first.score > second.score;
-                     });
+    sortScored(scored, rootCount_);
     for (int index = 0; index < rootCount_; ++index) {
         rootMoves_[static_cast<std::size_t>(index)] = scored[static_cast<std::size_t>(index)].move;
     }
@@ -976,7 +1062,7 @@ void SearchWorker::scoreMoves(std::array<ScoredMove, MaxMoves>& moves, int& coun
             const int victimValue = move.flag() == EnPassantCapture ? pieceValue(Pawn)
                                                                    : pieceValue(typeOf(victim));
             const int attackerValue = pieceValue(typeOf(attacker));
-            const bool goodCapture = seeValue(move) >= 0;
+            const bool goodCapture = victimValue >= attackerValue || seeValue(move) >= 0;
             score = (goodCapture ? 1'000'000 : 50'000) + victimValue * 16 - attackerValue;
             const int captureHistory = captureHistory_[static_cast<std::size_t>(side)][move.to()]
                                                       [static_cast<std::size_t>(move.flag() == EnPassantCapture ? Pawn : typeOf(victim))];
@@ -1004,10 +1090,7 @@ void SearchWorker::scoreMoves(std::array<ScoredMove, MaxMoves>& moves, int& coun
         }
         moves[static_cast<std::size_t>(count++)] = {move, score};
     }
-    std::stable_sort(moves.begin(), moves.begin() + count,
-                     [](const ScoredMove& first, const ScoredMove& second) {
-                         return first.score > second.score;
-                     });
+    sortScored(moves, count);
 }
 
 int SearchWorker::quiescence(int alpha, int beta, int ply, int qdepth) {
@@ -1053,46 +1136,50 @@ int SearchWorker::quiescence(int alpha, int beta, int ply, int qdepth) {
     } else {
         movegen::generateCaptures(board_, list);
     }
-    std::array<ScoredMove, MaxMoves> moves{};
+    const Color side = board_.sideToMove();
+    std::array<QMove, MaxMoves> moves;
     int count = 0;
     for (int index = 0; index < list.size; ++index) {
         const Move move = list.moves[static_cast<std::size_t>(index)];
         if (!board_.isLegal(move)) {
             continue;
         }
-        if (!inCheck && move.isCapture() && !board_.givesCheck(move)) {
-            const int threshold = targetInEnemyKingZone(move, board_.sideToMove()) ? -250 : 0;
-            if (!seeAtLeast(move, threshold)) {
-                continue;
+        PieceType victimType = PieceTypeNone;
+        int victimValue = 0;
+        if (move.isCapture()) {
+            victimType = move.flag() == EnPassantCapture
+                ? Pawn
+                : typeOf(board_.pieceOn(move.to()));
+            victimValue = pieceValue(victimType);
+        }
+        const int attackerValue = pieceValue(typeOf(board_.pieceOn(move.from())));
+        bool check = false;
+        if (!inCheck && move.isCapture()) {
+            check = board_.givesCheck(move);
+            if (!check) {
+                const int threshold = targetInEnemyKingZone(move, side) ? -250 : 0;
+                if (victimValue - attackerValue < threshold && !seeAtLeast(move, threshold)) {
+                    continue;
+                }
             }
         }
-        const Piece victim = move.flag() == EnPassantCapture
-            ? makePiece(opposite(board_.sideToMove()), Pawn)
-            : board_.pieceOn(move.to());
         int score = move.isPromotion() ? 100'000 + pieceValue(move.promotionType()) : 0;
-        if (victim != Empty) {
-            score += pieceValue(typeOf(victim)) * 16 - pieceValue(typeOf(board_.pieceOn(move.from())));
+        if (victimType != PieceTypeNone) {
+            score += victimValue * 16 - attackerValue;
         }
-        moves[static_cast<std::size_t>(count++)] = {move, score};
+        moves[static_cast<std::size_t>(count++)] = {move, score, victimType, check};
     }
     if (inCheck && count == 0) {
         return matedDistance(ply);
     }
-    std::stable_sort(moves.begin(), moves.begin() + count,
-                     [](const ScoredMove& first, const ScoredMove& second) {
-                         return first.score > second.score;
-                     });
+    sortQMoves(moves, count);
     Move bestMove = Move::none();
     for (int index = 0; index < count; ++index) {
-        const Move move = moves[static_cast<std::size_t>(index)].move;
-        if (!inCheck) {
-            const Piece victim = move.flag() == EnPassantCapture
-                ? makePiece(opposite(board_.sideToMove()), Pawn)
-                : board_.pieceOn(move.to());
-            if (!move.isPromotion() && victim != Empty && !board_.givesCheck(move)
-                && bestScore + pieceValue(typeOf(victim)) + 180 <= alpha) {
-                continue;
-            }
+        const QMove& entry = moves[static_cast<std::size_t>(index)];
+        const Move move = entry.move;
+        if (!inCheck && entry.victim != PieceTypeNone && !move.isPromotion() && !entry.check
+            && bestScore + pieceValue(entry.victim) + 180 <= alpha) {
+            continue;
         }
         board_.makeMove(move);
         moveStack_[static_cast<std::size_t>(ply)] = move;
@@ -1204,7 +1291,7 @@ int SearchWorker::negamax(int depth, int alpha, int beta, int ply, bool isPv, bo
     if (!isPvNode && !inCheck && ttMove.isNone() && depth >= 4) {
         --depth;
     }
-    std::array<ScoredMove, MaxMoves> moves{};
+    std::array<ScoredMove, MaxMoves> moves;
     int moveCount = 0;
     scoreMoves(moves, moveCount, ttMove, ply);
     if (moveCount == 0) {
@@ -1247,7 +1334,7 @@ int SearchWorker::negamax(int depth, int alpha, int beta, int ply, bool isPv, bo
     Move bestMove = Move::none();
     const int originalAlpha = alpha;
     int played = 0;
-    std::array<Move, MaxMoves> searchedQuiets{};
+    std::array<Move, MaxMoves> searchedQuiets;
     int quietCount = 0;
     for (int index = 0; index < moveCount; ++index) {
         const Move move = moves[static_cast<std::size_t>(index)].move;
@@ -1269,7 +1356,8 @@ int SearchWorker::negamax(int depth, int alpha, int beta, int ply, bool isPv, bo
                 continue;
             }
         }
-        if (!isPvNode && !inCheck && quiet && !dangerousQuiet && played > 0 && depth <= 8) {
+        if (!isPvNode && !inCheck && quiet && !dangerousQuiet && played > 0 && depth <= 8
+            && board_.isSquareAttacked(move.to(), opposite(side))) {
             const int threshold = -20 * depth * depth;
             if (seeValue(move) < threshold) {
                 continue;
@@ -1288,8 +1376,8 @@ int SearchWorker::negamax(int depth, int alpha, int beta, int ply, bool isPv, bo
         } else {
             int reduction = 0;
             if (quiet && !inCheck && depth >= 3 && played >= 2) {
-                reduction = 1 + static_cast<int>(std::log(static_cast<double>(depth))
-                                               * std::log(static_cast<double>(played)) / 2.1);
+                reduction = lmrTable()[static_cast<std::size_t>(std::clamp(depth, 1, 63))]
+                                      [static_cast<std::size_t>(std::clamp(played, 1, 63))];
                 bool opensLine = false;
                 const Bitboard line = lineSquares(move.from(), enemyKing);
                 if (line != 0 && (line & squareBit(move.to())) == 0) {
@@ -1472,7 +1560,8 @@ void SearchManager::publish(const std::string& text) {
     infoSink_(text);
 }
 
-void SearchManager::prepareTiming(const Board& root, const SearchLimits& limits) {
+void SearchManager::prepareTiming(const Board& root, const SearchLimits& limits, double timeScale,
+                                  int timeCapMs) {
     startTime_ = std::chrono::steady_clock::now();
     softDeadlineActive_ = false;
     hardDeadlineActive_ = false;
@@ -1484,10 +1573,10 @@ void SearchManager::prepareTiming(const Board& root, const SearchLimits& limits)
     std::int64_t soft = 0;
     std::int64_t hard = 0;
     if (limits.movetimeMilliseconds > 0) {
-        const std::int64_t reserve = std::clamp<std::int64_t>(
-            limits.movetimeMilliseconds / 20, 25, 150);
-        soft = std::max<std::int64_t>(1, limits.movetimeMilliseconds - reserve);
-        hard = std::max<std::int64_t>(1, limits.movetimeMilliseconds - reserve);
+        const std::int64_t budget = limits.movetimeMilliseconds;
+        const std::int64_t reserve = std::clamp<std::int64_t>(budget / 20, 25, 150);
+        soft = std::max<std::int64_t>(1, budget - reserve);
+        hard = std::max<std::int64_t>(1, budget - reserve);
     } else {
         const std::int64_t timeLeft = root.sideToMove() == White
             ? limits.whiteTimeMilliseconds : limits.blackTimeMilliseconds;
@@ -1497,10 +1586,28 @@ void SearchManager::prepareTiming(const Board& root, const SearchLimits& limits)
             const int moves = limits.movesToGo > 0 ? std::min(limits.movesToGo, 60) : 45;
             soft = timeLeft / moves + increment * 3 / 4;
             soft = std::max<std::int64_t>(1, std::min(soft, timeLeft / 3));
-            hard = std::min(timeLeft - 30, soft * 3 + increment * 2);
+            soft = std::max<std::int64_t>(1, static_cast<std::int64_t>(soft * timeScale));
+            hard = soft * 3 + increment * 2;
+            hard = std::max<std::int64_t>(1, static_cast<std::int64_t>(hard * timeScale));
+            if (timeCapMs > 0) {
+                const std::int64_t cap = timeCapMs;
+                soft = std::min(soft, cap);
+                hard = std::min(hard, cap);
+            }
+            hard = std::min(timeLeft - 30, hard);
             hard = std::max(soft, hard);
             hard = std::max<std::int64_t>(1, hard);
+        } else if (timeCapMs > 0) {
+            soft = timeCapMs;
+            hard = timeCapMs;
         }
+    }
+    if (timeCapMs > 0 && hard > 0) {
+        soft = std::min(soft, static_cast<std::int64_t>(timeCapMs));
+        hard = std::min(hard, static_cast<std::int64_t>(timeCapMs));
+    }
+    if (soft > 0 && hard > 0) {
+        soft = std::min(soft, hard);
     }
     if (soft > 0) {
         softDeadline_ = startTime_ + std::chrono::milliseconds(soft);
@@ -1527,15 +1634,56 @@ bool SearchManager::shouldStop() noexcept {
     return false;
 }
 
-SearchResult SearchManager::search(const Board& root, const SearchLimits& limits,
+SearchResult SearchManager::search(const Board& root, const SearchLimits& requestedLimits,
                                    const SearchSettings& settings) {
     stop_.store(false, std::memory_order_relaxed);
     nodes_.store(0, std::memory_order_relaxed);
     if (settings.hashMegabytes > 0 && settings.hashMegabytes != hashMegabytes_) {
         resizeTable(static_cast<std::size_t>(settings.hashMegabytes));
     }
+    const ThinkProfile profile = resolveThinkProfile(settings.thinkMode);
+    const int depthCap = combineCap(profile.maxDepth, settings.thinkDepth);
+    const int timeCapMs = combineCap(profile.maxTimeMilliseconds, settings.thinkTime);
+    SearchLimits limits = requestedLimits;
+    if (!limits.ponder) {
+        if (limits.infinite) {
+            if (depthCap > 0) {
+                limits.depth = std::min(limits.depth, depthCap);
+            }
+            if (timeCapMs > 0) {
+                limits.infinite = false;
+                limits.movetimeMilliseconds = timeCapMs;
+            }
+        } else {
+            if (depthCap > 0) {
+                limits.depth = std::min(limits.depth, depthCap);
+            }
+            if (limits.movetimeMilliseconds > 0) {
+                if (profile.timeScale != 1.0 || timeCapMs > 0) {
+                    const double scaled = static_cast<double>(limits.movetimeMilliseconds) * profile.timeScale;
+                    std::int64_t effective = std::max<std::int64_t>(1, static_cast<std::int64_t>(scaled));
+                    if (timeCapMs > 0) {
+                        effective = std::min<std::int64_t>(effective, timeCapMs);
+                    }
+                    limits.movetimeMilliseconds = effective;
+                }
+            } else if (timeCapMs > 0 && limits.whiteTimeMilliseconds <= 0
+                       && limits.blackTimeMilliseconds <= 0) {
+                limits.movetimeMilliseconds = timeCapMs;
+            }
+        }
+    }
     limits_ = limits;
-    prepareTiming(root, limits);
+    prepareTiming(root, limits, profile.timeScale, timeCapMs);
+    {
+        std::ostringstream thought;
+        const int percent = static_cast<int>(profile.timeScale * 100.0 + 0.5);
+        thought << "info string think mode " << profile.name
+                << " timeScale " << percent << "%"
+                << " depthCap " << (limits_.ponder ? 0 : depthCap)
+                << " timeCap " << (limits_.ponder ? 0 : timeCapMs);
+        publish(thought.str());
+    }
     table_.newSearch();
 
     const int threads = std::clamp(settings.threads, 1, 128);

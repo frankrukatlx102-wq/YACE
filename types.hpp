@@ -317,7 +317,7 @@ struct ScoredMove {
 };
 
 struct MoveList {
-    std::array<Move, MaxMoves> moves{};
+    std::array<Move, MaxMoves> moves;
     int size = 0;
 
     void add(Move move) noexcept {

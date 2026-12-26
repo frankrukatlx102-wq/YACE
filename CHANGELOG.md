@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.4.0
+
+- Added thinking modes: `ThinkMode` combo (`Auto`, `Instant`, `Fast`, `Balanced`, `Deep`, `Maximum`) with time-scale factors 100%, 10%, 35%, 100%, 200% and 400%. `Instant` caps depth at 6 and time at 250 ms, `Fast` caps depth at 12 and time at 1200 ms.
+- Added `ThinkDepth` (0..64, 0 = mode default) and `ThinkTime` (0..300000 ms, 0 = mode default) as explicit ceilings on top of the selected mode. Modes scale explicit `go movetime` and clock budgets, never exceed the remaining clock, and report `info string think mode ...`; `go ponder` stays unlimited.
+- Search/evaluation speed cleanups: insertion sort instead of `std::stable_sort` in root, main and quiescence move ordering, no zero-initialisation of hot move arrays, precomputed LMR reduction table, early-exit `givesCheck`, cheap attacked-square pre-check before SEE pruning, faster check/attack paths and Zobrist/attack table lookup.
+- Single-thread NPS in a middlegame position rose from about 0.92-1.03M to about 1.08-1.18M nodes/s on the same hardware with identical `Auto` move choices and PVs.
+- Chess Lab Play setup exposes the thinking mode and optional depth/time limits per game for YACE; analysis keeps full strength (`Auto`, no limits).
+
 ## 1.3.1
 
 - Added the `Alien_Gambit` White opening family to the built-in book: Caro-Kann 1.e4 c6 2.d4 d5 3.Nc3 dxe4 4.Nxe4 Nf6 5.Ng5 h6 6.Nxf7 Kxf7 7.Nf3 with the main 7...c5 line and the 7...Bg4 / 7...Bf5 traps, plus a 3.Nd2 move-order line.
