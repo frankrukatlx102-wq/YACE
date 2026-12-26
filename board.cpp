@@ -160,6 +160,9 @@ bool Board::setFen(std::string_view fenText) {
             return false;
         }
         epSquare_ = square;
+        if ((pieces(side_, Pawn) & pawnAttacks(opposite(side_), epSquare_)) == 0) {
+            epSquare_ = SquareNone;
+        }
     } else if (ep != "-") {
         return false;
     }
@@ -325,7 +328,10 @@ void Board::makeMove(Move move) noexcept {
 
     epSquare_ = SquareNone;
     if (move.isDoublePush()) {
-        epSquare_ = static_cast<Square>(static_cast<int>(move.to()) + (us == White ? -8 : 8));
+        const Square candidate = static_cast<Square>(static_cast<int>(move.to()) + (us == White ? -8 : 8));
+        if ((pieces(them, Pawn) & pawnAttacks(us, candidate)) != 0) {
+            epSquare_ = candidate;
+        }
     }
 
     const bool resetsClock = typeOf(undo.moving) == Pawn || undo.captured != Empty;

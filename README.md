@@ -2,7 +2,7 @@
 
 > **Name and provenance notice.** This repository is **YACE — Yet Another Chess Engine**, a new independent engine. It is **not** the early-2000s chess engine also called **Yace** / **YACE**, including the old engine sometimes referred to as **IPZ 2000**. It is not derived from that engine, shares no code or NNUE weights with it, and is not affiliated with its author. The search, board code, UCI layer, datagen, and NNUE integration here are the implementation in this repository. The only third-party material is documented in `THIRD_PARTY_NOTICES.md`.
 
-YACE is a native Windows x64 C++20 UCI chess engine with a 768 -> 512 x2 -> 1 SCReLU NNUE, an aggressive root-side evaluation, and a built-in named opening book. It builds as a single `yace.exe` with no runtime files. Current version: **1.4.0**.
+YACE is a native Windows x64 C++20 UCI chess engine with a 768 -> 512 x2 -> 1 SCReLU NNUE, an aggressive root-side evaluation, and a built-in named opening book. It builds as a single `yace.exe` with no runtime files. Current version: **1.4.1**.
 
 ## Toolchain
 
@@ -94,7 +94,7 @@ Piece nibble values are 0..11 in the order White P,N,B,R,Q,K and Black p,n,b,r,q
 
 ## Version 1.2.0 notes
 
-No external CCRL/CEGT rating has been measured for 1.2.0. In local self-play it is roughly 80-150 Elo stronger than 1.1.0 depending on time control and thread count; use a controlled match for independent validation. Version 1.3.0 adds the opening book and repertoire options on the same search and evaluation as 1.2.0; 1.3.1 adds the Alien Gambit White repertoire family. Version 1.4.0 adds thinking modes (`ThinkMode`, `ThinkDepth`, `ThinkTime`) and speed-oriented search cleanups (allocation-free insertion sorts, precomputed LMR reduction table, lazy check detection and faster check/attack lookups), roughly 10-18% more searched nodes per second on the same hardware and the same move choices in `Auto` mode.
+No external CCRL/CEGT rating has been measured for 1.2.0. In local self-play it is roughly 80-150 Elo stronger than 1.1.0 depending on time control and thread count; use a controlled match for independent validation. Version 1.3.0 adds the opening book and repertoire options on the same search and evaluation as 1.2.0; 1.3.1 adds the Alien Gambit White repertoire family. Version 1.4.0 adds thinking modes (`ThinkMode`, `ThinkDepth`, `ThinkTime`) and speed-oriented search cleanups (allocation-free insertion sorts, precomputed LMR reduction table, lazy check detection and faster check/attack lookups), roughly 10-18% more searched nodes per second on the same hardware and the same move choices in `Auto` mode. Version 1.4.1 canonicalizes the en passant square in the board hash (only when an en passant capture is actually available), which fixes named opening book lookups when a game starts from a FEN such as in Chess Lab.
 
 ## Files
 

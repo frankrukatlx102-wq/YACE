@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.4.1
+
+- Canonicalize the en passant square: YACE only stores and hashes it when an enemy pawn can actually capture en passant, matching standard FEN producers such as chess.js. This fixes named opening book lookups when Chess Lab (or any GUI) starts from a FEN instead of a `position startpos moves ...` sequence; e.g. after `e4 c6 d4 d5` the Alien Gambit line now plays `b1c3` again.
+
 ## 1.4.0
 
 - Added thinking modes: `ThinkMode` combo (`Auto`, `Instant`, `Fast`, `Balanced`, `Deep`, `Maximum`) with time-scale factors 100%, 10%, 35%, 100%, 200% and 400%. `Instant` caps depth at 6 and time at 250 ms, `Fast` caps depth at 12 and time at 1200 ms.

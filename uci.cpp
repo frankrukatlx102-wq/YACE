@@ -95,7 +95,7 @@ void UciEngine::handleCommand(const std::string& line) {
 }
 
 void UciEngine::handleUci() {
-    println("id name YACE 1.4.0");
+    println("id name YACE 1.4.1");
     println("id author YACE contributors");
     println("option name Hash type spin default 128 min 1 max 32768");
     println("option name Threads type spin default 1 min 1 max 128");

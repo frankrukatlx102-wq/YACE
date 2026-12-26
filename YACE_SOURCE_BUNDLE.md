@@ -1150,6 +1150,9 @@ bool Board::setFen(std::string_view fenText) {
             return false;
         }
         epSquare_ = square;
+        if ((pieces(side_, Pawn) & pawnAttacks(opposite(side_), epSquare_)) == 0) {
+            epSquare_ = SquareNone;
+        }
     } else if (ep != "-") {
         return false;
     }
@@ -1315,7 +1318,10 @@ void Board::makeMove(Move move) noexcept {
 
     epSquare_ = SquareNone;
     if (move.isDoublePush()) {
-        epSquare_ = static_cast<Square>(static_cast<int>(move.to()) + (us == White ? -8 : 8));
+        const Square candidate = static_cast<Square>(static_cast<int>(move.to()) + (us == White ? -8 : 8));
+        if ((pieces(them, Pawn) & pawnAttacks(us, candidate)) != 0) {
+            epSquare_ = candidate;
+        }
     }
 
     const bool resetsClock = typeOf(undo.moving) == Pawn || undo.captured != Empty;
@@ -4889,7 +4895,7 @@ void UciEngine::handleCommand(const std::string& line) {
 }
 
 void UciEngine::handleUci() {
-    println("id name YACE 1.4.0");
+    println("id name YACE 1.4.1");
     println("id author YACE contributors");
     println("option name Hash type spin default 128 min 1 max 32768");
     println("option name Threads type spin default 1 min 1 max 128");
