@@ -2,7 +2,7 @@
 
 > **Name and provenance notice.** This repository is **YACE — Yet Another Chess Engine**, a new independent engine. It is **not** the early-2000s chess engine also called **Yace** / **YACE**, including the old engine sometimes referred to as **IPZ 2000**. It is not derived from that engine, shares no code or NNUE weights with it, and is not affiliated with its author. The search, board code, UCI layer, datagen, and NNUE integration here are the implementation in this repository. The only third-party material is documented in `THIRD_PARTY_NOTICES.md`.
 
-YACE is a native Windows x64 C++20 UCI chess engine with a 768 -> 512 x2 -> 1 SCReLU NNUE, an aggressive root-side evaluation, and a built-in named opening book. It builds as a single `yace.exe` with no runtime files. Current version: **1.3.0**.
+YACE is a native Windows x64 C++20 UCI chess engine with a 768 -> 512 x2 -> 1 SCReLU NNUE, an aggressive root-side evaluation, and a built-in named opening book. It builds as a single `yace.exe` with no runtime files. Current version: **1.3.1**.
 
 ## Toolchain
 
@@ -42,7 +42,7 @@ Options:
 | OwnBook | true | true/false | Use the built-in named opening book before searching |
 | BookDepth | 20 | 1..40 | Maximum book ply depth (1 = first move only) |
 | BookVariety | 25 | 0..100 | Percent chance per move to pick a non-top book candidate |
-| Opening | Auto | combo | White repertoire family: `Auto`, `Italian_Game`, `Ruy_Lopez`, `Scotch_Game`, `Vienna_Game`, `Kings_Gambit`, `Queens_Gambit`, `London_System`, `English_Opening`, `Reti_Opening`, `Kings_Indian_Attack`, `Catalan_Opening` |
+| Opening | Auto | combo | White repertoire family: `Auto`, `Italian_Game`, `Ruy_Lopez`, `Scotch_Game`, `Vienna_Game`, `Kings_Gambit`, `Queens_Gambit`, `London_System`, `English_Opening`, `Reti_Opening`, `Kings_Indian_Attack`, `Catalan_Opening`, `Alien_Gambit` |
 | Defense | Auto | combo | Black repertoire family: `Auto`, `Sicilian_Defence`, `Caro_Kann_Defence`, `French_Defence`, `Scandinavian_Defence`, `Alekhine_Defence`, `Pirc_Defence`, `Modern_Defence`, `Kings_Indian_Defence`, `Nimzo_Indian_Defence`, `Queens_Gambit_Declined`, `Slav_Defence`, `Dutch_Defence`, `Benoni_Defence`, `Grunfeld_Defence`, `Queens_Indian_Defence` |
 | Clear Hash | button | - | Clear the transposition table |
 
@@ -79,7 +79,7 @@ Piece nibble values are 0..11 in the order White P,N,B,R,Q,K and Black p,n,b,r,q
 - Legal move generation with direct check, pin, en-passant, and castling validation.
 - Incremental NNUE accumulators with AVX2 saturating updates.
 - Embedded Leorik 3.1 512HL network (MIT) evaluated at scale 625; see `THIRD_PARTY_NOTICES.md` for provenance.
-- Embedded named opening book: 11 White opening families and 15 Black defence families, 82 main lines stored as UCI moves and expanded to legal positions at first use, with per-family weighting and weighted variety.
+- Embedded named opening book: 12 White opening families and 15 Black defence families, 87 main lines stored as UCI moves and expanded to legal positions at first use, with per-family weighting and weighted variety. The White repertoire includes the Alien Gambit (1.e4 c6 2.d4 d5 3.Nc3 dxe4 4.Nxe4 Nf6 5.Ng5 h6 6.Nxf7 Kxf7 7.Nf3) with its main line and Bg4/Bf5 traps.
 - Mop-up evaluation for lopsided endgames, so won positions are converted instead of drifting into the 50-move rule.
 - Lazy SMP, two-entry 32-byte atomic TT buckets with 16-bit key fingerprints, PVS, aspiration windows, null-move pruning, reverse futility pruning, futility pruning, late-move reductions, SEE pruning, singular extensions, check extensions, killers, countermoves, capture history, continuation history, and gravity history.
 - Root plan rerank: among moves within a small score margin, prefer pawn breaks, rook-file opening, rook activation, passed-pawn pushes and queen-side pressure; penalise immediate piece retreats.
@@ -89,7 +89,7 @@ Piece nibble values are 0..11 in the order White P,N,B,R,Q,K and Black p,n,b,r,q
 
 ## Version 1.2.0 notes
 
-No external CCRL/CEGT rating has been measured for 1.2.0. In local self-play it is roughly 80-150 Elo stronger than 1.1.0 depending on time control and thread count; use a controlled match for independent validation. Version 1.3.0 adds the opening book and repertoire options on the same search and evaluation as 1.2.0.
+No external CCRL/CEGT rating has been measured for 1.2.0. In local self-play it is roughly 80-150 Elo stronger than 1.1.0 depending on time control and thread count; use a controlled match for independent validation. Version 1.3.0 adds the opening book and repertoire options on the same search and evaluation as 1.2.0; 1.3.1 adds the Alien Gambit White repertoire family.
 
 ## Files
 

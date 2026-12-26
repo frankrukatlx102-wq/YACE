@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3.1
+
+- Added the `Alien_Gambit` White opening family to the built-in book: Caro-Kann 1.e4 c6 2.d4 d5 3.Nc3 dxe4 4.Nxe4 Nf6 5.Ng5 h6 6.Nxf7 Kxf7 7.Nf3 with the main 7...c5 line and the 7...Bg4 / 7...Bf5 traps, plus a 3.Nd2 move-order line.
+
 ## 1.3.0
 
 - Added an embedded named opening book with 11 White opening families and 15 Black defence families (82 main lines).
