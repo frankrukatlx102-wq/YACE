@@ -1,5 +1,19 @@
 # YACE Tuning and Match Notes
 
+## Opening book and repertoire
+
+The defaults are designed to keep normal play varied while following a chosen family closely:
+
+```text
+OwnBook        true
+BookDepth      20
+BookVariety    25
+Opening        Auto
+Defense        Auto
+```
+
+`Opening` and `Defense` accept the option names exactly as printed by `uci`; `Auto` lets the book choose. In Chess Lab the Play setup exposes the same choices per game, and stored defaults can be edited from the Engines page. Setting `OwnBook false` removes book moves entirely for benching or match testing; use `OwnBook false` in matches so book choices do not affect engine comparisons. The book does not change the search or evaluation of 1.2.0, and `go infinite` / `go ponder` bypass it.
+
 ## Hardware used
 
 - Intel Core i5-9300H, 4 physical cores / 8 logical processors

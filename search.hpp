@@ -34,6 +34,11 @@ struct SearchSettings {
     int sacrificeBias = 0;
     int evalScale = 625;
     bool planRerank = true;
+    bool ownBook = true;
+    int bookDepth = 20;
+    int bookVariety = 25;
+    std::string opening = "Auto";
+    std::string defense = "Auto";
 };
 
 struct SearchResult {

@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.3.0
+
+- Added an embedded named opening book with 11 White opening families and 15 Black defence families (82 main lines).
+- Added UCI options `OwnBook` (default true), `BookDepth` (default 20), `BookVariety` (default 25), `Opening` (default `Auto`) and `Defense` (default `Auto`).
+- Book moves are reported as `info string book move <uci> (<family name>)` and returned without searching; `go infinite` and `go ponder` bypass the book.
+- If the opponent leaves a selected family, YACE falls back to the general book and then to search. Book moves are validated against legal move generation before being played.
+- Integrated per-game repertoire choices into Chess Lab: the engine options are editable in the Engines page, and the Play setup lets the player choose a YACE opening or defence for each game without rewriting saved defaults.
+
 ## 1.2.0
 
 - Replaced the Maelstrom network with the MIT-licensed Leorik 3.1 512HL network (SHA-256 `2762E7E0...833CA2`) evaluated at `EvalScale 625`; this also removes the Leela ODbL attribution burden.

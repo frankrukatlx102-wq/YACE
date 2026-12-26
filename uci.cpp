@@ -1,6 +1,7 @@
 #include "uci.hpp"
 
 #include "bitboard.hpp"
+#include "book.hpp"
 #include "movegen.hpp"
 
 #include <algorithm>
@@ -21,6 +22,11 @@ UciEngine::UciEngine() {
     settings_.sacrificeBias = 0;
     settings_.evalScale = 625;
     settings_.planRerank = true;
+    settings_.ownBook = true;
+    settings_.bookDepth = 20;
+    settings_.bookVariety = 25;
+    settings_.opening = "Auto";
+    settings_.defense = "Auto";
     board_.setStartPosition();
     manager_.resizeTable(128);
     manager_.setInfoSink([this](const std::string& text) { println(text); });
@@ -86,7 +92,7 @@ void UciEngine::handleCommand(const std::string& line) {
 }
 
 void UciEngine::handleUci() {
-    println("id name YACE 1.2.0");
+    println("id name YACE 1.3.0");
     println("id author YACE contributors");
     println("option name Hash type spin default 128 min 1 max 32768");
     println("option name Threads type spin default 1 min 1 max 128");
@@ -95,6 +101,21 @@ void UciEngine::handleUci() {
     println("option name SacrificeBias type spin default 0 min 0 max 300");
     println("option name EvalScale type spin default 625 min 200 max 2000");
     println("option name PlanRerank type spin default 1 min 0 max 1");
+    println("option name OwnBook type check default true");
+    println("option name BookDepth type spin default 20 min 1 max 40");
+    println("option name BookVariety type spin default 25 min 0 max 100");
+    std::string openingLine = "option name Opening type combo default Auto var Auto";
+    for (const book::FamilyOption& option : book::openingOptions()) {
+        openingLine += " var ";
+        openingLine += option.id;
+    }
+    println(openingLine);
+    std::string defenseLine = "option name Defense type combo default Auto var Auto";
+    for (const book::FamilyOption& option : book::defenseOptions()) {
+        defenseLine += " var ";
+        defenseLine += option.id;
+    }
+    println(defenseLine);
     println("option name Clear Hash type button");
     println("uciok");
 }
@@ -160,6 +181,23 @@ void UciEngine::handleSetOption(const std::string& line) {
         settings_.evalScale = std::clamp(std::atoi(value.c_str()), 200, 2000);
     } else if (name == "PlanRerank") {
         settings_.planRerank = std::clamp(std::atoi(value.c_str()), 0, 1) != 0;
+    } else if (name == "OwnBook") {
+        const std::string lowered = [&value]() {
+            std::string text = value;
+            for (char& character : text) {
+                character = static_cast<char>(std::tolower(static_cast<unsigned char>(character)));
+            }
+            return text;
+        }();
+        settings_.ownBook = lowered == "true" || lowered == "1" || lowered == "yes" || lowered == "on";
+    } else if (name == "BookDepth") {
+        settings_.bookDepth = std::clamp(std::atoi(value.c_str()), 1, 40);
+    } else if (name == "BookVariety") {
+        settings_.bookVariety = std::clamp(std::atoi(value.c_str()), 0, 100);
+    } else if (name == "Opening") {
+        settings_.opening = value;
+    } else if (name == "Defense") {
+        settings_.defense = value;
     }
 }
 
@@ -237,6 +275,17 @@ void UciEngine::startSearch(const SearchLimits& limits) {
     const Board root = board_;
     const SearchSettings settings = settings_;
     searchThread_ = std::thread([this, root, limits, settings]() {
+        if (!limits.infinite) {
+            std::string bookInfo;
+            const Move bookMove = book::chooseMove(root, settings.ownBook, settings.bookDepth,
+                                                   settings.bookVariety, settings.opening,
+                                                   settings.defense, bookInfo);
+            if (!bookMove.isNone()) {
+                println("info string " + bookInfo);
+                println("bestmove " + moveName(bookMove));
+                return;
+            }
+        }
         const SearchResult result = manager_.search(root, limits, settings);
         if (result.bestMove.isNone()) {
             println("bestmove 0000");
