@@ -249,7 +249,8 @@ void TranspositionTable::store(std::uint64_t key, Move move, int score, int dept
         return;
     }
     Move storedMove = move;
-    if (storedMove.isNone() && (targetOldData & 0xffff) != 0) {
+    if (storedMove.isNone() && target->key.load(std::memory_order_relaxed) == key
+        && unpackFingerprint(targetOldData) == (key & 0xffff)) {
         storedMove = Move(static_cast<std::uint16_t>(targetOldData & 0xffff));
     }
     const std::uint64_t data = packEntryData(storedMove, score, depth, bound, generation_, key);
@@ -288,6 +289,11 @@ public:
           rootColor_(root.sideToMove()),
           rootMaterial_(root.materialDifference(rootColor_)),
           rootHadQueen_(root.hasQueen(root.sideToMove())) {
+        if (settings_.aggression || settings_.sacrificeBias || settings_.contempt) {
+            const auto context = static_cast<std::uint64_t>(rootMaterial_ + 65536) * 4
+                               + rootColor_ * 2 + rootHadQueen_;
+            rootSalt_ = context * 0xD6E8FEB86659FD93ULL;
+        }
         history_.fill({});
         captureHistory_.fill({});
         killers_.fill(std::array<Move, 2>{Move::none(), Move::none()});
@@ -313,11 +319,14 @@ private:
     int mopUpBonus() const;
     int strategicScore(Move move);
     Move chooseRootMove();
+    int verifyMove(Move move, int depth);
+    Plan nextPlan();
+    bool offersMaterial(Move move);
     int aggressiveBonus(int evaluationFromRoot);
-    int kingDangerForRoot(int& attackedZoneSquares) const;
+    int kingDangerForRoot() const;
     int pawnStormForRoot() const;
     int openLineBonusForRoot() const;
-    int complexityForRoot() const;
+
     int effectiveContempt() const;
     int drawValue() const;
     std::uint64_t ttKey() const;
@@ -328,7 +337,7 @@ private:
     int seeValue(Move move) const;
     Bitboard attackersTo(Square square, Color color, Bitboard occupancy, Bitboard ignored) const;
     int leastValuableAttacker(Bitboard attackers, Color color, Square& square, PieceType& type) const;
-    void scoreMoves(std::array<ScoredMove, MaxMoves>& moves, int& count, Move ttMove, int ply);
+    void scoreMoves(std::array<ScoredMove, MaxMoves>& moves, int& count, Move ttMove, int ply, bool inCheck);
     void updateQuietHistory(Color side, Move move, int bonus);
     void updateCaptureHistory(Color side, Move move, PieceType captured, int bonus);
     int& continuationEntry(Piece piece, Square to, Piece previousPiece, Square previousTo);
@@ -348,6 +357,7 @@ private:
     Color rootColor_ = White;
     int rootMaterial_ = 0;
     bool rootHadQueen_ = false;
+    std::uint64_t rootSalt_ = 0;
 
     std::uint64_t localNodes_ = 0;
     int selectiveDepth_ = 0;
@@ -415,6 +425,9 @@ void SearchWorker::orderRootMoves(Move ttMove) {
             score = history_[static_cast<std::size_t>(rootColor_)][move.from()][move.to()];
             if (targetInEnemyKingZone(move, rootColor_)) {
                 score += 2'000;
+            }
+            if (settings_.aggression >= 180 && board_.givesCheck(move)) {
+                score += 10'000;
             }
         }
         scored[static_cast<std::size_t>(index)] = {move, score};
@@ -582,16 +595,20 @@ SearchResult SearchWorker::run() {
             lastMateScore = 0;
         }
     }
+    const Move selected = chooseRootMove();
     if (main_) {
         manager_.addNodes(localNodes_ & 1023);
         manager_.stop_.store(true, std::memory_order_relaxed);
     }
     SearchResult result;
-    result.bestMove = chooseRootMove();
+    result.bestMove = selected;
     result.score = bestScore_ == -Infinity ? 0 : bestScore_;
     result.depth = completedDepth_;
     result.nodes = manager_.nodes();
     result.completed = completedDepth_ > 0;
+    if (result.completed && settings_.planRerank) {
+        result.nextPlan = nextPlan();
+    }
     return result;
 }
 
@@ -608,10 +625,10 @@ int SearchWorker::drawValue() const {
 std::uint64_t SearchWorker::ttKey() const {
     const int clock = board_.halfmoveClock();
     if (clock < 14) {
-        return board_.key();
+        return board_.key() ^ rootSalt_;
     }
     const std::uint64_t bucket = static_cast<std::uint64_t>((clock - 14) / 8 + 1);
-    return board_.key() ^ (bucket * 0x9E3779B97F4A7C15ULL);
+    return board_.key() ^ rootSalt_ ^ (bucket * 0x9E3779B97F4A7C15ULL);
 }
 
 int SearchWorker::probeScore(TranspositionProbe entry, int ply) const {
@@ -667,6 +684,7 @@ int SearchWorker::strategicScore(Move move) {
     const Color them = opposite(us);
     const PieceType movedType = typeOf(board_.pieceOn(move.from()));
     const Move ownPrevious = board_.previousMove(2);
+    const int initialDanger = settings_.aggression ? kingDangerForRoot() : 0;
     board_.makeMove(move);
     int score = 0;
     const Bitboard ownPawns = board_.pieces(us, Pawn);
@@ -721,82 +739,173 @@ int SearchWorker::strategicScore(Move move) {
             score -= 8;
         }
     }
+    if (settings_.aggression) {
+        const int pressure = kingDangerForRoot() - initialDanger;
+        score += std::clamp(pressure, -40, 40) * settings_.aggression / 200;
+    }
+    board_.unmakeMove();
+    return score;
+}
+
+Plan SearchWorker::nextPlan() {
+    Plan plan{};
+    if (pvLength_[0] < 3 || std::abs(bestScore_) >= MateBound) {
+        return plan;
+    }
+    const auto& previous = settings_.plan;
+    const bool continuing = previous[0].position == board_.key() && previous[0].move == pvTable_[0][0];
+    int made = 0;
+    for (int i = 0; i < static_cast<int>(plan.size()) && made + 2 < pvLength_[0]; ++i) {
+        board_.makeMove(pvTable_[0][made++]);
+        board_.makeMove(pvTable_[0][made++]);
+        plan[i] = {board_.key(), pvTable_[0][made]};
+        if (continuing && i + 1 < static_cast<int>(previous.size())
+            && previous[i + 1].position == board_.key()) {
+            plan[i] = previous[i + 1];
+            if (plan[i].move != pvTable_[0][made]) {
+                break;
+            }
+        }
+    }
+    for (int i = 0; i < made; ++i) {
+        board_.unmakeMove();
+    }
+    return plan;
+}
+
+bool SearchWorker::offersMaterial(Move move) {
+    if (move.isCastle() || move.isPromotion() || seeValue(move) >= 0) {
+        return false;
+    }
+    board_.makeMove(move);
+    MoveList replies;
+    movegen::generateCaptures(board_, replies);
+    movegen::filterLegal(board_, replies, 0, board_.inCheck());
+    bool offered = false;
+    for (int i = 0; i < replies.size; ++i) {
+        const Move reply = replies.moves[i];
+        if (reply.to() != move.to()) {
+            continue;
+        }
+        board_.makeMove(reply);
+        const int deficit = rootMaterial_ - board_.materialDifference(rootColor_);
+        MoveList recaptures;
+        movegen::generateCaptures(board_, recaptures);
+        movegen::filterLegal(board_, recaptures, 0, board_.inCheck());
+        offered = deficit > 0;
+        for (int j = 0; j < recaptures.size; ++j) {
+            if (recaptures.moves[j].to() == reply.to()) {
+                offered = false;
+                break;
+            }
+        }
+        board_.unmakeMove();
+        if (offered) {
+            break;
+        }
+    }
+    board_.unmakeMove();
+    return offered;
+}
+
+int SearchWorker::verifyMove(Move move, int depth) {
+    board_.makeMove(move);
+    moveStack_[0] = move;
+    const int score = -negamax(depth - 1, -Infinity, Infinity, 1, true, false);
     board_.unmakeMove();
     return score;
 }
 
 Move SearchWorker::chooseRootMove() {
-    if (!main_ || !settings_.planRerank || bestMove_.isNone() || limits_.nodes != 0
-        || completedCount_ < 2 || completedDepth_ < 10) {
+    if (!main_ || stopped_ || manager_.stop_.load(std::memory_order_relaxed)
+        || !settings_.planRerank || bestMove_.isNone() || limits_.nodes != 0
+        || completedCount_ < 2 || completedDepth_ < 7 || std::abs(bestScore_) >= MateBound) {
         return bestMove_;
     }
-    int bestIndex = -1;
-    for (int index = 0; index < completedCount_; ++index) {
-        if (completedMoves_[static_cast<std::size_t>(index)] == bestMove_) {
-            bestIndex = index;
-            break;
-        }
-    }
-    if (bestIndex < 0) {
-        return bestMove_;
-    }
-    const int best = completedScores_[static_cast<std::size_t>(bestIndex)];
-    if (std::abs(best) >= MateBound) {
-        return bestMove_;
-    }
-    if (manager_.hardDeadlineActive_) {
-        const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(
-            manager_.hardDeadline_ - std::chrono::steady_clock::now()).count();
-        if (remaining < 40) {
-            return bestMove_;
-        }
-    }
-    const int verifyDepth = std::clamp(completedDepth_ - 6, 3, 5);
-    std::array<int, MaxMoves> verified{};
-    std::array<int, MaxMoves> plans{};
-    std::array<bool, MaxMoves> valid{};
-    int bestVerified = -Infinity;
-    int bestPlan = 0;
-    for (int index = 0; index < completedCount_; ++index) {
-        const Move move = completedMoves_[static_cast<std::size_t>(index)];
-        const int deepScore = completedScores_[static_cast<std::size_t>(index)];
-        if (move != bestMove_ && deepScore < best - 20) {
+    const Move planned = settings_.plan[0].position == board_.key() ? settings_.plan[0].move : Move::none();
+    const int bias = settings_.sacrificeBias;
+    const int bestPlan = strategicScore(bestMove_);
+    const bool riskyBest = bias > 0 && board_.phase() > 8 && offersMaterial(bestMove_);
+    Move alternative = Move::none();
+    int alternativeScore = -Infinity;
+    std::array<ScoredMove, MaxMoves> candidates;
+    int count = 0;
+    for (int i = 0; i < completedCount_; ++i) {
+        const Move move = completedMoves_[i];
+        const int score = completedScores_[i];
+        if (move == bestMove_ || std::abs(score) >= MateBound || score < bestScore_ - 65) {
             continue;
         }
-        const int plan = strategicScore(move);
-        board_.makeMove(move);
-        moveStack_[0] = move;
-        const int verifyScore = -negamax(verifyDepth - 1, -Infinity, Infinity, 1, true, false);
-        board_.unmakeMove();
-        if (stopped_ || manager_.stop_.load(std::memory_order_relaxed)) {
-            return bestMove_;
+        const bool sacrifice = bias > 0 && board_.phase() > 8 && offersMaterial(move);
+        if (riskyBest && !sacrifice && score > alternativeScore) {
+            alternative = move;
+            alternativeScore = score;
         }
-        valid[static_cast<std::size_t>(index)] = true;
-        verified[static_cast<std::size_t>(index)] = verifyScore;
-        plans[static_cast<std::size_t>(index)] = plan;
-        if (move == bestMove_) {
-            bestVerified = verifyScore;
-            bestPlan = plan;
+        const int margin = move == planned ? 55 : sacrifice ? 20 + bias / 8 : 18;
+        if (score < bestScore_ - margin) {
+            continue;
+        }
+        const int plan = strategicScore(move) - bestPlan;
+        const int priority = score - bestScore_ + plan + (move == planned ? 100 : 0)
+                           + (sacrifice ? bias / 4 : 0);
+        if (priority > 10) {
+            candidates[count++] = {move, priority};
         }
     }
-    if (bestVerified == -Infinity) {
+    if (!count && alternative.isNone()) {
         return bestMove_;
+    }
+    sortScored(candidates, count);
+
+    const int aggression = settings_.aggression;
+    const int contempt = settings_.contempt;
+    settings_.aggression = settings_.sacrificeBias = settings_.contempt = 0;
+    const auto salt = rootSalt_;
+    rootSalt_ = 0;
+    const int depth = std::clamp(completedDepth_ - 2, 5, 7);
+    const int reference = verifyMove(bestMove_, depth);
+    const bool checkAlternative = riskyBest && !alternative.isNone() && reference < -35;
+    if (checkAlternative) {
+        candidates[0] = {alternative, 0};
+        count = 1;
     }
     Move chosen = bestMove_;
-    int chosenTotal = bestVerified * 2 + bestPlan;
-    for (int index = 0; index < completedCount_; ++index) {
-        if (!valid[static_cast<std::size_t>(index)]
-            || completedMoves_[static_cast<std::size_t>(index)] == bestMove_) {
+    for (int i = 0; i < std::min(count, 3) && !stopped_ && std::abs(reference) < MateBound; ++i) {
+        const Move move = candidates[i].move;
+        const bool sacrifice = bias > 0 && board_.phase() > 8 && offersMaterial(move);
+        const int score = verifyMove(move, depth);
+        if (stopped_ || manager_.stop_.load(std::memory_order_relaxed)) {
+            break;
+        }
+        if (sacrifice && (pvLength_[1] < 3 || !pvTable_[1][1].isCapture()
+                          || pvTable_[1][1].to() != move.to())) {
             continue;
         }
-        const int total = verified[static_cast<std::size_t>(index)] * 2
-                        + plans[static_cast<std::size_t>(index)];
-        if (verified[static_cast<std::size_t>(index)] >= bestVerified - 24
-            && total > chosenTotal + 20) {
-            chosenTotal = total;
-            chosen = completedMoves_[static_cast<std::size_t>(index)];
+        const int tolerance = sacrifice ? 22 : move == planned ? 45 : 12;
+        if (std::abs(score) >= MateBound || score < reference - tolerance
+            || (reference >= -40 && score < -60) || (sacrifice && score < -35)
+            || (checkAlternative && score < reference + 45)) {
+            continue;
         }
+        chosen = move;
+        bestScore_ = score;
+        pvTable_[0][0] = chosen;
+        pvLength_[0] = std::max(1, pvLength_[1]);
+        for (int ply = 1; ply < pvLength_[0]; ++ply) {
+            pvTable_[0][ply] = pvTable_[1][ply];
+        }
+        const char* reason = checkAlternative ? "avoid sacrifice " : move == planned ? "continue plan "
+                           : sacrifice ? "verified sacrifice " : "plan rerank ";
+        manager_.publish(std::string("info string ") + reason + moveName(chosen));
+        const int elapsed = static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - manager_.startTime_).count());
+        reportIteration(depth, score, elapsed, true);
+        break;
     }
+    rootSalt_ = salt;
+    settings_.aggression = aggression;
+    settings_.sacrificeBias = bias;
+    settings_.contempt = contempt;
     return chosen;
 }
 
@@ -806,57 +915,39 @@ bool SearchWorker::targetInEnemyKingZone(Move move, Color mover) const {
     return (zone & squareBit(move.to())) != 0;
 }
 
-int SearchWorker::kingDangerForRoot(int& attackedZoneSquares) const {
-    attackedZoneSquares = 0;
-    const Color enemy = opposite(rootColor_);
-    const Square king = board_.kingSquare(enemy);
+int SearchWorker::kingDangerForRoot() const {
+    const Square king = board_.kingSquare(opposite(rootColor_));
     const Bitboard zone = kingAttacks(king) | squareBit(king);
-    int weight = 0;
-    int otherPieces = 0;
-    int pawns = 0;
-    bool queen = false;
-    for (PieceType type : {Knight, Bishop, Rook, Queen}) {
+    const Bitboard occupied = board_.occupied();
+    Bitboard covered = 0;
+    Bitboard doubled = 0;
+    int attackers = 0;
+    for (PieceType type : {Pawn, Knight, Bishop, Rook, Queen}) {
         Bitboard pieces = board_.pieces(rootColor_, type);
-        while (pieces != 0) {
+        while (pieces) {
             const Square square = popLeastSignificantBit(pieces);
             Bitboard attacks = 0;
-            if (type == Knight) {
-                attacks = knightAttacks(square);
-            } else if (type == Bishop) {
-                attacks = bishopAttacks(square, board_.occupied());
-            } else if (type == Rook) {
-                attacks = rookAttacks(square, board_.occupied());
-            } else {
-                attacks = queenAttacks(square, board_.occupied());
+            switch (type) {
+            case Pawn: attacks = pawnAttacks(rootColor_, square); break;
+            case Knight: attacks = knightAttacks(square); break;
+            case Bishop: attacks = bishopAttacks(square, occupied); break;
+            case Rook: attacks = rookAttacks(square, occupied); break;
+            case Queen: attacks = queenAttacks(square, occupied); break;
+            default: break;
             }
             const Bitboard hit = attacks & zone;
-            if (hit != 0) {
-                attackedZoneSquares += popcount(hit);
-                if (type == Queen) {
-                    queen = true;
-                    weight += 5;
-                } else if (type == Rook) {
-                    weight += 3;
-                    ++otherPieces;
-                } else {
-                    weight += 2;
-                    ++otherPieces;
-                }
+            if (hit) {
+                doubled |= covered & hit;
+                covered |= hit;
+                attackers += type != Pawn;
             }
         }
     }
-    Bitboard pawnPieces = board_.pieces(rootColor_, Pawn);
-    while (pawnPieces != 0) {
-        const Square square = popLeastSignificantBit(pawnPieces);
-        if ((pawnAttacks(rootColor_, square) & zone) != 0) {
-            ++pawns;
-        }
+    if (!attackers) {
+        return 0;
     }
-    int danger = weight * 9 + attackedZoneSquares * 9 + pawns * 5;
-    if (queen && otherPieces >= 2) {
-        danger += danger * danger / 600;
-    }
-    return danger;
+    const int pressure = 4 * popcount(covered) + 7 * popcount(doubled) + 5 * attackers;
+    return attackers == 1 ? pressure / 2 : pressure;
 }
 
 int SearchWorker::pawnStormForRoot() const {
@@ -905,59 +996,24 @@ int SearchWorker::openLineBonusForRoot() const {
     return std::min(50, bonus);
 }
 
-int SearchWorker::complexityForRoot() const {
-    int complexity = 0;
-    const Color enemy = opposite(rootColor_);
-    for (Color color : {White, Black}) {
-        for (PieceType type : {Knight, Bishop, Rook, Queen}) {
-            Bitboard pieces = board_.pieces(color, type);
-            while (pieces != 0) {
-                const Square square = popLeastSignificantBit(pieces);
-                if (board_.isSquareAttacked(square, opposite(color))) {
-                    const bool defended = board_.isSquareAttacked(square, color);
-                    const int weight = color == enemy ? 2 : 1;
-                    complexity += weight * (defended ? 1 : 2);
-                }
-            }
-        }
-    }
-    for (int file = 2; file <= 5; ++file) {
-        if ((board_.pieces(Pawn) & fileBitboard(file)) == 0) {
-            complexity += 2;
-        }
-    }
-    return std::min(36, complexity);
-}
-
 int SearchWorker::aggressiveBonus(int evaluationFromRoot) {
-    const int aggression = std::max(0, settings_.aggression);
-    const int sacrificeBias = std::max(0, settings_.sacrificeBias);
-    if (aggression == 0 && sacrificeBias == 0) {
+    if ((!settings_.aggression && !settings_.sacrificeBias) || board_.phase() <= 4) {
         return 0;
     }
-    int attackedSquares = 0;
-    const int danger = kingDangerForRoot(attackedSquares);
-    const int storm = pawnStormForRoot();
-    const int lines = openLineBonusForRoot();
-    const int complexity = complexityForRoot();
-    const int attack = danger + storm * 2 + lines + complexity;
-    int bonus = attack * aggression / 180;
-    const int currentMaterial = board_.materialDifference(rootColor_);
-    const int deficit = rootMaterial_ - currentMaterial;
-    if (deficit > 60 && board_.totalMaterial() > 2200) {
-        const int trust = std::max(0, evaluationFromRoot + attack / 2 + 60);
-        const std::int64_t amount = static_cast<std::int64_t>(sacrificeBias)
-                                  * std::min(deficit, 600)
-                                  * std::min(trust, 500)
-                                  / (600 * 300);
-        bonus += static_cast<int>(std::min<std::int64_t>(180, amount));
+    const int danger = kingDangerForRoot();
+    const int attack = danger + pawnStormForRoot() / 3 + openLineBonusForRoot() / 4;
+    int bonus = std::min(85, attack * settings_.aggression / 240);
+    const int deficit = rootMaterial_ - board_.materialDifference(rootColor_);
+    if (deficit > 60 && danger >= 20 && evaluationFromRoot > -180) {
+        const int trust = std::clamp(evaluationFromRoot + 180, 0, 180);
+        const int compensation = std::min(deficit, 400) * std::min(danger, 80) * trust / (400 * 180);
+        bonus += compensation * settings_.sacrificeBias / 300;
     }
-    if (rootHadQueen_ && !board_.hasQueen(rootColor_)
-        && danger < 70 && std::abs(currentMaterial) < 350
-        && board_.totalMaterial() > 1800) {
-        bonus -= 45;
+    if (rootHadQueen_ && !board_.hasQueen(rootColor_) && std::abs(evaluationFromRoot) < 150) {
+        bonus -= settings_.aggression / 12;
     }
-    return std::clamp(bonus, -180, 450);
+    const int phase = std::min(12, board_.phase() - 4);
+    return std::clamp(bonus, -25, 115) * phase / 12;
 }
 
 Bitboard SearchWorker::attackersTo(Square square, Color color, Bitboard occupancy, Bitboard ignored) const {
@@ -1007,7 +1063,7 @@ int SearchWorker::seeValue(Move move) const {
     Color side = opposite(board_.sideToMove());
     int lastValue = promotion == PieceTypeNone ? pieceValue(typeOf(moving)) : pieceValue(promotion);
     int depth = 0;
-    Bitboard ignored = enPassant ? squareBit(capturedSquare) : 0;
+    Bitboard ignored = squareBit(from) | squareBit(capturedSquare);
     while (depth < 30) {
         ++depth;
         const Bitboard attackers = attackersTo(to, side, occupancy, ignored);
@@ -1017,6 +1073,9 @@ int SearchWorker::seeValue(Move move) const {
         Square attackerSquare = SquareNone;
         PieceType attackerType = PieceTypeNone;
         const int attackerValue = leastValuableAttacker(attackers, side, attackerSquare, attackerType);
+        if (attackerType == King && attackersTo(to, opposite(side), occupancy, ignored)) {
+            break;
+        }
         gain[depth] = lastValue - gain[depth - 1];
         if (std::max(-gain[depth - 1], gain[depth]) < 0) {
             --depth;
@@ -1037,9 +1096,9 @@ bool SearchWorker::seeAtLeast(Move move, int threshold) const {
     return seeValue(move) >= threshold;
 }
 
-void SearchWorker::scoreMoves(std::array<ScoredMove, MaxMoves>& moves, int& count, Move ttMove, int ply) {
+void SearchWorker::scoreMoves(std::array<ScoredMove, MaxMoves>& moves, int& count, Move ttMove, int ply, bool inCheck) {
     MoveList list;
-    movegen::generateLegal(board_, list);
+    movegen::generateLegal(board_, list, inCheck);
     count = 0;
     const Color side = board_.sideToMove();
     const Square enemyKing = board_.kingSquare(opposite(side));
@@ -1136,14 +1195,12 @@ int SearchWorker::quiescence(int alpha, int beta, int ply, int qdepth) {
     } else {
         movegen::generateCaptures(board_, list);
     }
+    movegen::filterLegal(board_, list, 0, inCheck);
     const Color side = board_.sideToMove();
     std::array<QMove, MaxMoves> moves;
     int count = 0;
     for (int index = 0; index < list.size; ++index) {
         const Move move = list.moves[static_cast<std::size_t>(index)];
-        if (!board_.isLegal(move)) {
-            continue;
-        }
         PieceType victimType = PieceTypeNone;
         int victimValue = 0;
         if (move.isCapture()) {
@@ -1259,7 +1316,9 @@ int SearchWorker::negamax(int depth, int alpha, int beta, int ply, bool isPv, bo
         if (depth <= 7 && beta > -MateBound && staticEval - (improving ? 85 : 70) * depth >= beta) {
             return staticEval;
         }
-        if (depth >= 3 && beta > -MateBound && staticEval >= beta && board_.hasNonPawnMaterial(board_.sideToMove())) {
+        if (depth >= 3 && beta > -MateBound && staticEval >= beta
+            && board_.hasNonPawnMaterial(board_.sideToMove())
+            && (ply == 0 || !moveStack_[ply - 1].isNone())) {
             const int reduction = 3 + depth / 4
                                + std::min(3, std::max(0, (staticEval - beta) / 200));
             moveStack_[static_cast<std::size_t>(ply)] = Move::none();
@@ -1293,7 +1352,7 @@ int SearchWorker::negamax(int depth, int alpha, int beta, int ply, bool isPv, bo
     }
     std::array<ScoredMove, MaxMoves> moves;
     int moveCount = 0;
-    scoreMoves(moves, moveCount, ttMove, ply);
+    scoreMoves(moves, moveCount, ttMove, ply, inCheck);
     if (moveCount == 0) {
         return inCheck ? matedDistance(ply) : drawValue();
     }
@@ -1340,14 +1399,15 @@ int SearchWorker::negamax(int depth, int alpha, int beta, int ply, bool isPv, bo
         const Move move = moves[static_cast<std::size_t>(index)].move;
         const bool capture = move.isCapture();
         const bool quiet = move.isQuiet();
-        const bool givesCheck = board_.givesCheck(move);
-        const bool nearKingMove = distanceBetween(move.to(), enemyKing) <= 2;
-        const bool dangerousQuiet = givesCheck;
-        if (!isPvNode && !inCheck && quiet && depth <= 7 && !dangerousQuiet
+        const bool attacking = side == rootColor_ && settings_.aggression >= 180
+                            && board_.phase() > 8 && targetInEnemyKingZone(move, side);
+        const bool givesCheck = (quiet || (!isPvNode && capture && played > 0 && depth <= 12))
+                             && board_.givesCheck(move);
+        if (!isPvNode && !inCheck && quiet && depth <= 7 && !givesCheck && !attacking
             && played >= (3 + depth * depth) / (improving ? 1 : 2)) {
             continue;
         }
-        if (futility && quiet && !dangerousQuiet && played > 0) {
+        if (futility && quiet && !givesCheck && !attacking && played > 0) {
             continue;
         }
         if (!isPvNode && capture && !givesCheck && played > 0 && depth <= 12) {
@@ -1356,9 +1416,9 @@ int SearchWorker::negamax(int depth, int alpha, int beta, int ply, bool isPv, bo
                 continue;
             }
         }
-        if (!isPvNode && !inCheck && quiet && !dangerousQuiet && played > 0 && depth <= 8
+        if (!isPvNode && !inCheck && quiet && !givesCheck && played > 0 && depth <= 8
             && board_.isSquareAttacked(move.to(), opposite(side))) {
-            const int threshold = -20 * depth * depth;
+            const int threshold = -20 * depth * depth - (attacking ? 150 : 0);
             if (seeValue(move) < threshold) {
                 continue;
             }
@@ -1390,13 +1450,13 @@ int SearchWorker::negamax(int depth, int alpha, int beta, int ply, bool isPv, bo
                     const int historyScore = history_[static_cast<std::size_t>(side)]
                                                       [move.from()][move.to()];
                     reduction -= std::clamp(historyScore / 4000, -2, 2);
-                    if (nearKingMove) {
+                    if (attacking || distanceBetween(move.to(), enemyKing) <= 2) {
                         --reduction;
                     }
                 }
-                if (!isPv) {
+                if (!isPv && reduction > 0) {
                     ++reduction;
-                } else {
+                } else if (isPv) {
                     --reduction;
                 }
                 reduction = std::clamp(reduction, 0, std::max(0, newDepth - 1));
@@ -1675,6 +1735,9 @@ SearchResult SearchManager::search(const Board& root, const SearchLimits& reques
     }
     limits_ = limits;
     prepareTiming(root, limits, profile.timeScale, timeCapMs);
+    if (settings.planRerank && limits.movetimeMilliseconds >= 80) {
+        softDeadline_ = startTime_ + (hardDeadline_ - startTime_) * 85 / 100;
+    }
     {
         std::ostringstream thought;
         const int percent = static_cast<int>(profile.timeScale * 100.0 + 0.5);

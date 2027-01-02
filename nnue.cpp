@@ -23,39 +23,13 @@ namespace {
 
 constexpr std::array<int, 6> FallbackMaterial = {100, 320, 330, 500, 900, 0};
 
-Network makeFallbackNetwork() {
-    Network network{};
-    std::uint32_t state = 0x9e3779b9U;
-    for (std::int16_t& weight : network.featureWeights) {
-        state = state * 1664525U + 1013904223U;
-        weight = static_cast<std::int16_t>((state >> 24) % 9) - 4;
-    }
-    for (std::int16_t& bias : network.featureBias) {
-        state = state * 1664525U + 1013904223U;
-        bias = static_cast<std::int16_t>((state >> 24) % 17) - 8;
-    }
-    for (std::int16_t& weight : network.outputWeights) {
-        state = state * 1664525U + 1013904223U;
-        weight = static_cast<std::int16_t>((state >> 24) % 33) - 16;
-    }
-    network.outputBias = 0;
-    return network;
-}
-
-const Network* gActiveNetwork = nullptr;
-
 const Network& activeNetwork() noexcept {
-    if (gActiveNetwork == nullptr) {
 #ifdef USE_EMBEDDED_NET
-        if (gEmbeddedNetSize >= NetworkSize) {
-            gActiveNetwork = reinterpret_cast<const Network*>(gEmbeddedNetData);
-            return *gActiveNetwork;
-        }
+    return *reinterpret_cast<const Network*>(gEmbeddedNetData);
+#else
+    static const Network empty{};
+    return empty;
 #endif
-        static const Network fallback = makeFallbackNetwork();
-        gActiveNetwork = &fallback;
-    }
-    return *gActiveNetwork;
 }
 
 const int16_t* featureRow(const Network& network, int index) noexcept {
@@ -147,6 +121,22 @@ void addRow(std::array<std::int16_t, HiddenSize>& accumulator, const std::int16_
 #endif
 }
 
+#if defined(__AVX2__)
+void updateAccumulator(const std::int16_t* source, std::int16_t* target,
+                       const std::int16_t* added, const std::int16_t* removed,
+                       const std::int16_t* captured) noexcept {
+    for (int index = 0; index < HiddenSize; index += 16) {
+        __m256i value = _mm256_load_si256(reinterpret_cast<const __m256i*>(source + index));
+        value = _mm256_adds_epi16(value, _mm256_loadu_si256(reinterpret_cast<const __m256i*>(added + index)));
+        value = _mm256_subs_epi16(value, _mm256_loadu_si256(reinterpret_cast<const __m256i*>(removed + index)));
+        if (captured) {
+            value = _mm256_subs_epi16(value, _mm256_loadu_si256(reinterpret_cast<const __m256i*>(captured + index)));
+        }
+        _mm256_store_si256(reinterpret_cast<__m256i*>(target + index), value);
+    }
+}
+#endif
+
 void subtractRow(std::array<std::int16_t, HiddenSize>& accumulator, const std::int16_t* row) noexcept {
 #if defined(__AVX2__)
     for (int index = 0; index < HiddenSize; index += 16) {
@@ -165,19 +155,67 @@ void subtractRow(std::array<std::int16_t, HiddenSize>& accumulator, const std::i
 #endif
 }
 
-AccPair indices(Piece piece, Square square) noexcept {
-    const int base = static_cast<int>(typeOf(piece));
-    const int color = static_cast<int>(colorOf(piece));
-    const int white = color * 384 + base * 64 + static_cast<int>(square);
-    const int black = (color ^ 1) * 384 + base * 64 + (static_cast<int>(square) ^ 56);
-    return {static_cast<std::uint16_t>(white), static_cast<std::uint16_t>(black)};
+int kingBucket(const Board& board, Color perspective) noexcept {
+    const Square king = board.kingSquare(perspective);
+    const int rank = relativeRank(perspective, king);
+    const int file = fileOf(king);
+    const int inner = file >= 2 && file <= 5;
+    const int bucket = rank >= 3 ? 4 : (rank == 0 ? 0 : 2) + inner;
+    return bucket * 2 + (file >= 4);
+}
+
+const std::int16_t* weightsFor(Feature feature, Color perspective, int bucket) noexcept {
+    const int mirror = (perspective == Black ? 56 : 0) ^ ((bucket & 1) ? 7 : 0);
+    const int color = colorOf(feature.piece) == perspective ? 0 : 1;
+    const int index = (bucket / 2) * InputSize + color * 384
+                    + typeOf(feature.piece) * 64 + (feature.square ^ mirror);
+    return featureRow(activeNetwork(), index);
+}
+
+using Layer = std::array<std::int16_t, HiddenSize>;
+
+void rebuild(const Board& board, Color perspective, int bucket, Layer& target) noexcept {
+    target = activeNetwork().featureBias;
+    Bitboard pieces = board.occupied();
+    while (pieces) {
+        const Square square = popLeastSignificantBit(pieces);
+        addRow(target, weightsFor({board.pieceOn(square), square}, perspective, bucket));
+    }
+}
+
+void update(const Board& board, const Delta& delta, Color perspective,
+            const Accumulator& source, Accumulator& target) noexcept {
+    const int bucket = kingBucket(board, perspective);
+    target.kingBuckets[perspective] = bucket;
+    Layer& output = perspective == White ? target.white : target.black;
+    if (bucket != source.kingBuckets[perspective]) {
+        rebuild(board, perspective, bucket, output);
+        return;
+    }
+    const Layer& input = perspective == White ? source.white : source.black;
+#if defined(__AVX2__)
+    if (delta.addedCount == 1 && (delta.removedCount == 1 || delta.removedCount == 2)) {
+        updateAccumulator(input.data(), output.data(),
+                          weightsFor(delta.added[0], perspective, bucket),
+                          weightsFor(delta.removed[0], perspective, bucket),
+                          delta.removedCount == 2 ? weightsFor(delta.removed[1], perspective, bucket) : nullptr);
+        return;
+    }
+#endif
+    output = input;
+    for (int i = 0; i < delta.addedCount; ++i) {
+        addRow(output, weightsFor(delta.added[i], perspective, bucket));
+    }
+    for (int i = 0; i < delta.removedCount; ++i) {
+        subtractRow(output, weightsFor(delta.removed[i], perspective, bucket));
+    }
 }
 
 }
 
 bool usesEmbeddedNetwork() noexcept {
 #ifdef USE_EMBEDDED_NET
-    return gEmbeddedNetSize >= NetworkSize;
+    return gEmbeddedNetSize == (NetworkSize + 63) / 64 * 64;
 #else
     return false;
 #endif
@@ -185,54 +223,40 @@ bool usesEmbeddedNetwork() noexcept {
 
 void Delta::addFeature(Piece piece, Square square) noexcept {
     if (addedCount < static_cast<int>(added.size())) {
-        added[static_cast<std::size_t>(addedCount++)] = indices(piece, square);
+        added[static_cast<std::size_t>(addedCount++)] = {piece, square};
     }
 }
 
 void Delta::removeFeature(Piece piece, Square square) noexcept {
     if (removedCount < static_cast<int>(removed.size())) {
-        removed[static_cast<std::size_t>(removedCount++)] = indices(piece, square);
+        removed[static_cast<std::size_t>(removedCount++)] = {piece, square};
     }
 }
 
 void State::refresh(const Board& board) noexcept {
-    const Network& network = activeNetwork();
-    stack_[0].white = network.featureBias;
-    stack_[0].black = network.featureBias;
-    stack_[0].ready = true;
-    for (int index = 0; index < 64; ++index) {
-        const Square square = static_cast<Square>(index);
-        const Piece piece = board.pieceOn(square);
-        if (piece == Empty) {
-            continue;
-        }
-        const AccPair features = indices(piece, square);
-        addRow(stack_[0].white, featureRow(network, features.white));
-        addRow(stack_[0].black, featureRow(network, features.black));
-    }
     index_ = 0;
-}
-
-void State::push(const Delta& delta) noexcept {
-    if (index_ + 1 >= static_cast<int>(stack_.size())) {
+    if (!usesEmbeddedNetwork()) {
         return;
     }
-    const Network& network = activeNetwork();
-    Accumulator& target = stack_[static_cast<std::size_t>(index_ + 1)];
-    const Accumulator& source = stack_[static_cast<std::size_t>(index_)];
-    target = source;
-    for (int index = 0; index < delta.addedCount; ++index) {
-        const AccPair features = delta.added[static_cast<std::size_t>(index)];
-        addRow(target.white, featureRow(network, features.white));
-        addRow(target.black, featureRow(network, features.black));
+    Accumulator& initial = stack_[0];
+    for (Color side : {White, Black}) {
+        initial.kingBuckets[side] = kingBucket(board, side);
+        rebuild(board, side, initial.kingBuckets[side], side == White ? initial.white : initial.black);
     }
-    for (int index = 0; index < delta.removedCount; ++index) {
-        const AccPair features = delta.removed[static_cast<std::size_t>(index)];
-        subtractRow(target.white, featureRow(network, features.white));
-        subtractRow(target.black, featureRow(network, features.black));
+}
+
+void State::push(const Board& board, const Delta& delta) noexcept {
+    if (!usesEmbeddedNetwork() || index_ + 1 >= static_cast<int>(stack_.size())) {
+        return;
     }
-    target.ready = true;
-    ++index_;
+    const Accumulator& source = stack_[index_];
+    Accumulator& target = stack_[++index_];
+    if (delta.addedCount == 0 && delta.removedCount == 0) {
+        target = source;
+        return;
+    }
+    update(board, delta, White, source, target);
+    update(board, delta, Black, source, target);
 }
 
 void State::pop() noexcept {
@@ -243,10 +267,10 @@ void State::pop() noexcept {
 
 void State::reset() noexcept {
     index_ = 0;
-    stack_[0].ready = false;
 }
 
-int State::evaluate(Color sideToMove) const noexcept {
+int State::evaluate(const Board& board) const noexcept {
+    const Color sideToMove = board.sideToMove();
     if (!usesEmbeddedNetwork()) {
         return 0;
     }
@@ -254,10 +278,11 @@ int State::evaluate(Color sideToMove) const noexcept {
     const Accumulator& accumulator = current();
     const std::int16_t* us = sideToMove == White ? accumulator.white.data() : accumulator.black.data();
     const std::int16_t* them = sideToMove == White ? accumulator.black.data() : accumulator.white.data();
-    const std::int64_t raw = dotProduct(us, network.outputWeights.data())
-                           + dotProduct(them, network.outputWeights.data() + HiddenSize);
-    const std::int64_t biased = raw + static_cast<std::int64_t>(network.outputBias) * Qa;
-    return static_cast<int>((biased * Scale) / (static_cast<std::int64_t>(Qa) * Qa * Qb));
+    const int bucket = (popcount(board.occupied()) - 2) / 4;
+    const auto* weights = network.outputWeights.data() + bucket * 2 * HiddenSize;
+    const std::int64_t raw = dotProduct(us, weights) + dotProduct(them, weights + HiddenSize);
+    const std::int64_t biased = raw / Qa + network.outputBias[bucket];
+    return static_cast<int>(biased * Scale / (Qa * Qb));
 }
 
 }
@@ -268,7 +293,7 @@ int evaluateForBoard(const Board& board) noexcept {
     if (!usesEmbeddedNetwork()) {
         return evaluateFallback(board);
     }
-    return board.nnueState().evaluate(board.sideToMove());
+    return board.nnueState().evaluate(board);
 }
 
 }

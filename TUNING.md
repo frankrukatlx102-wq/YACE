@@ -2,7 +2,7 @@
 
 ## Opening book and repertoire
 
-The defaults are designed to keep normal play varied while following a chosen family closely:
+The book options are designed to keep normal play varied while following a chosen family closely:
 
 ```text
 OwnBook        true
@@ -11,6 +11,8 @@ BookVariety    25
 Opening        Auto
 Defense        Auto
 ```
+
+Since 1.5.0 the engine defaults are `Aggression 240`, `Contempt 15` and `SacrificeBias 240`. At `Aggression 180` or higher, `Auto` picks an attacking repertoire where the book covers it: `Scotch_Gambit` for White when `SacrificeBias` is at least 200 (`Scotch_Game` otherwise), and for Black `Sicilian_Defence` after 1.e4 and `Kings_Indian_Defence` after other first moves. Choose an explicit `Opening` or `Defense`, or keep `Aggression` below 180, to restore the general varied `Auto` book. For neutral matches and benchmarks set `Aggression 0`, `Contempt 0` and `SacrificeBias 0`; YACE 1.5.1 also adds the `Scotch_Gambit` family (three main lines).
 
 `Opening` and `Defense` accept the option names exactly as printed by `uci`; `Auto` lets the book choose. `Opening Alien_Gambit` follows the White side of the Caro-Kann Alien Gambit (1.e4 c6 2.d4 d5 3.Nc3 dxe4 4.Nxe4 Nf6 5.Ng5 h6 6.Nxf7 Kxf7 7.Nf3, including the 7...c5 main line and the 7...Bg4 / 7...Bf5 traps); if Black deviates the book falls back to its general choices and then to search. In Chess Lab the Play setup exposes the same choices per game, and stored defaults can be edited from the Engines page. Setting `OwnBook false` removes book moves entirely for benching or match testing; use `OwnBook false` in matches so book choices do not affect engine comparisons. The book does not change the search or evaluation of 1.2.0, and `go infinite` / `go ponder` bypass it.
 
@@ -29,16 +31,28 @@ Defense        Auto
 
 The mode scales both `go movetime` and clock budgets; `ThinkTime` caps the scaled result, and the clock branch never exceeds `timeLeft - 30 ms`. Explicit `go depth` is capped by the effective depth cap. `go ponder` ignores all mode limits; `go infinite` only honors an explicit `ThinkTime`/`ThinkDepth`. `Auto` with `ThinkDepth 0` and `ThinkTime 0` reproduces the previous behavior, so use it for matches and benchmarks. In Chess Lab the Play setup exposes the mode and both limits per game for YACE; analysis resets them to `Auto` / `0` / `0`.
 
-Measured with `go movetime` and `OwnBook false` at 1 thread, 32 MB hash, on the middlegame position `r1bq1rk1/pp2bppp/2n1pn2/2pp4/3P4/2N1PN2/PP2BPPP/R1BQ1RK1 w - - 0 1`: `Instant` completes depth 6 in about 13 ms, `Fast` completes depth 9 in about 97 ms for a 600 ms movetime, `Auto` completes depth 12 in about 300 ms of search, `Deep` 200% and `Maximum` 400% scale 300 ms of movetime to about 600 ms and 1200 ms respectively. Actual move time can be slightly shorter than the budget because iterative deepening stops at the end of the last completed depth.
+Measured on YACE 1.4.0 with `go movetime` and `OwnBook false` at 1 thread, 32 MB hash, on the middlegame position `r1bq1rk1/pp2bppp/2n1pn2/2pp4/3P4/2N1PN2/PP2BPPP/R1BQ1RK1 w - - 0 1`: `Instant` completes depth 6 in about 13 ms, `Fast` completes depth 9 in about 97 ms for a 600 ms movetime, `Auto` completes depth 12 in about 300 ms of search, `Deep` 200% and `Maximum` 400% scale 300 ms of movetime to about 600 ms and 1200 ms respectively. Actual move time can be slightly shorter than the budget because iterative deepening stops at the end of the last completed depth.
+
+## Version 1.5.1 verification notes
+
+- The embedded network is Leorik 3.2 `640HL-S-5io8-6116M-FRCv1.nnue`, 4,937,024 bytes, SHA-256 `8D1DDFF989E0172E9A7B02B745C5BF7E276963F7430C805D19E9E612109284BE`. The feature mapping, king buckets, output buckets and SCReLU scaling match the Leorik 3.2 source; incremental accumulators were checked against full rebuilds on 8,313 played and edge-case positions with zero differences.
+- Perft passed for startpos depth 5, Kiwipete depth 4 and the standard CPW positions; the fast legal-move filter matched full legality checks on all 8,313 test nodes.
+- `Instant` (`go movetime 700`, `OwnBook false`) found 64/64 Leorik `mate_in_1.epd` positions and 100/103 sampled `mate_in_2.epd` positions (1.4.1 scored slightly lower on the same sample: 64/64 and 98-99/103 across runs); the three misses were confirmed non-mating first moves, not verifier errors.
+- On the middlegame position above with 1 thread and 64 MB hash, 1.5.1 (default) reached depth 10 in about 220 ms and depth 12 in about 430 ms; 1.4.1 needed about 350 ms and 1,800 ms. With `Threads 4`, depth 10 took about 170 ms at roughly 2.9M nodes/s.
+- Movetime checks (`go movetime 100/300/700`, 4 threads) produced bestmoves at 79/280/672 ms; `go infinite` followed by `stop` answered in about 2 ms.
+- Small self-play check at depth 8, 1 thread, 32 MB, six random-opening pairs (12 games per match) with `OwnBook false`: 1.5.1 with neutral options scored 8/12 against 1.4.1 (+120 Elo nominal), 1.5.1 defaults scored 6/12 against 1.4.1, and defaults scored 6/12 against neutral 1.5.1. The sample is far too small to claim a rating; it only shows no regression.
+- The default attacking style (Aggression 240, SacrificeBias 240, Contempt 15) is a playing-style choice, not a strength increase. Use the neutral settings below for matches and honest strength comparisons.
 
 ## Hardware used
 
 - Intel Core i5-9300H, 4 physical cores / 8 logical processors
 - 16 GB RAM
 - Windows x64
-- YACE 1.2.0, embedded 768 -> 512 x2 -> 1 SCReLU Leorik 512HL network
+- YACE 1.5.1, embedded (768 x 5 -> 640) x2 -> 1 x 8 SCReLU Leorik 3.2 640HL network
 
 ## Best known settings for score
+
+For neutral matches and benchmarks use:
 
 ```text
 Hash          512
@@ -50,7 +64,7 @@ EvalScale     625
 PlanRerank    1
 ```
 
-Use a fixed 2400-2500 ms per move, or a time control with at least 2500 ms of base thinking time per move. The engine reserves about 5 percent of a fixed movetime for communication and plan verification, so a 2500 ms movetime normally produces a bestmove before 2450 ms.
+The 1.5.1 built-in defaults are `Aggression 240`, `Contempt 15`, `SacrificeBias 240` (attacking style). Use a fixed 2400-2500 ms per move, or a time control with at least 2500 ms of base thinking time per move. The engine reserves about 5 percent of a fixed movetime for communication and plan verification, so a 2500 ms movetime normally produces a bestmove before 2450 ms.
 
 Do not use 8 threads on this 4-core/8-thread CPU for maximum depth.
 
@@ -136,7 +150,7 @@ A 5/5 score against Drofa at equal maximum settings is still not a credible clai
 
 ## Chess Lab settings
 
-`C:\AI OPENCODE\CHESSPRACTICE\data\settings.json` should use:
+`C:\AI OPENCODE\CHESSPRACTICE\data\settings.json` uses a neutral profile:
 
 ```json
 "yace": {
@@ -150,4 +164,4 @@ A 5/5 score against Drofa at equal maximum settings is still not a credible clai
 }
 ```
 
-The previous aggressive profile remains in `settings.json.yace-aggressive.bak`.
+Stored Chess Lab options override the engine defaults, so Chess Lab keeps the neutral evaluation and the general varied `Auto` book until you raise `Aggression`/`SacrificeBias` on the Engines page. The new 1.5.1 attacking defaults apply when YACE runs without stored options or when Chess Lab uses the same values. The previous aggressive profile remains in `settings.json.yace-aggressive.bak`.

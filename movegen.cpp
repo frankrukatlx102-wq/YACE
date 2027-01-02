@@ -167,17 +167,30 @@ int generateCaptures(const Board& board, MoveList& list) noexcept {
 }
 
 int generateLegal(const Board& board, MoveList& list) noexcept {
+    return generateLegal(board, list, board.inCheck());
+}
+
+int generateLegal(const Board& board, MoveList& list, bool inCheck) noexcept {
     const int start = list.size;
     generatePseudoLegal(board, list);
+    filterLegal(board, list, start, inCheck);
+    return list.size - start;
+}
+
+void filterLegal(const Board& board, MoveList& list, int start, bool inCheck) noexcept {
+    const Square king = board.kingSquare(board.sideToMove());
+    const Bitboard sensitive = inCheck ? ~Bitboard{0}
+        : queenAttacks(king, board.occupied()) | squareBit(king);
     int write = start;
     for (int read = start; read < list.size; ++read) {
         const Move move = list.moves[static_cast<std::size_t>(read)];
-        if (board.isLegal(move)) {
+        const bool needsCheck = (sensitive & squareBit(move.from())) != 0
+                             || move.flag() == EnPassantCapture;
+        if (!needsCheck || board.isLegal(move)) {
             list.moves[static_cast<std::size_t>(write++)] = move;
         }
     }
     list.size = write;
-    return write - start;
 }
 
 bool hasLegalMove(const Board& board) noexcept {

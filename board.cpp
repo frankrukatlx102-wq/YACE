@@ -134,7 +134,8 @@ bool Board::setFen(std::string_view fenText) {
         addPiece(piece, makeSquare(file, rank));
         ++file;
     }
-    if (rank != 0 || file != 8) {
+    if (rank != 0 || file != 8 || popcount(pieces(White, King)) != 1
+        || popcount(pieces(Black, King)) != 1 || popcount(occupied()) > 32) {
         return false;
     }
     if (side == "w") {
@@ -370,7 +371,7 @@ void Board::makeMove(Move move) noexcept {
         delta.removeFeature(makePiece(us, Rook), rookFrom);
         delta.addFeature(makePiece(us, Rook), rookTo);
     }
-    nnueState_.push(delta);
+    nnueState_.push(*this, delta);
 }
 
 void Board::unmakeMove() noexcept {
@@ -438,7 +439,7 @@ void Board::makeNullMove() noexcept {
     if (keyHistoryCount_ < static_cast<int>(keyHistory_.size())) {
         keyHistory_[static_cast<std::size_t>(keyHistoryCount_++)] = key_;
     }
-    nnueState_.push(nnue::Delta{});
+    nnueState_.push(*this, nnue::Delta{});
 }
 
 void Board::unmakeNullMove() noexcept {

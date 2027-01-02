@@ -14,33 +14,34 @@ class Board;
 namespace nnue {
 
 constexpr int InputSize = 768;
-constexpr int HiddenSize = 512;
-constexpr int OutputSize = 1;
+constexpr int HiddenSize = 640;
+constexpr int InputBuckets = 5;
+constexpr int OutputBuckets = 8;
 constexpr int Qa = 255;
 constexpr int Qb = 64;
 constexpr int Scale = 400;
-constexpr std::size_t NetworkSize = static_cast<std::size_t>(InputSize) * HiddenSize * sizeof(std::int16_t)
+constexpr std::size_t NetworkSize = static_cast<std::size_t>(InputBuckets) * InputSize * HiddenSize * sizeof(std::int16_t)
                                    + HiddenSize * sizeof(std::int16_t)
-                                   + 2 * HiddenSize * sizeof(std::int16_t)
-                                   + sizeof(std::int16_t);
+                                   + OutputBuckets * 2 * HiddenSize * sizeof(std::int16_t)
+                                   + OutputBuckets * sizeof(std::int16_t);
 
 struct Network {
-    std::array<std::int16_t, InputSize * HiddenSize> featureWeights;
+    std::array<std::int16_t, InputBuckets * InputSize * HiddenSize> featureWeights;
     std::array<std::int16_t, HiddenSize> featureBias;
-    std::array<std::int16_t, HiddenSize * 2> outputWeights;
-    std::int16_t outputBias;
+    std::array<std::int16_t, OutputBuckets * HiddenSize * 2> outputWeights;
+    std::array<std::int16_t, OutputBuckets> outputBias;
 };
 
 static_assert(sizeof(Network) == NetworkSize);
 
-struct AccPair {
-    std::uint16_t white;
-    std::uint16_t black;
+struct Feature {
+    Piece piece;
+    Square square;
 };
 
 struct Delta {
-    std::array<AccPair, 4> added{};
-    std::array<AccPair, 4> removed{};
+    std::array<Feature, 4> added{};
+    std::array<Feature, 4> removed{};
     int addedCount = 0;
     int removedCount = 0;
 
@@ -51,7 +52,7 @@ struct Delta {
 struct alignas(64) Accumulator {
     std::array<std::int16_t, HiddenSize> white{};
     std::array<std::int16_t, HiddenSize> black{};
-    bool ready = false;
+    std::array<int, 2> kingBuckets{};
 };
 
 class State {
@@ -59,7 +60,7 @@ public:
     State() : stack_(MaxGamePly + 8) {}
 
     void refresh(const Board& board) noexcept;
-    void push(const Delta& delta) noexcept;
+    void push(const Board& board, const Delta& delta) noexcept;
     void pop() noexcept;
     void reset() noexcept;
 
@@ -67,7 +68,7 @@ public:
         return stack_[static_cast<std::size_t>(index_)];
     }
 
-    int evaluate(Color sideToMove) const noexcept;
+    int evaluate(const Board& board) const noexcept;
 
 private:
     std::vector<Accumulator> stack_;

@@ -201,10 +201,6 @@ namespace detail {
 
 AttackTables gAttackTables;
 
-AttackTables& attacks() noexcept {
-    return gAttackTables;
-}
-
 }
 
 void initializeBitboards() {

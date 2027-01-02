@@ -15,21 +15,6 @@
 namespace yace {
 
 UciEngine::UciEngine() {
-    settings_.threads = 1;
-    settings_.hashMegabytes = 128;
-    settings_.contempt = 0;
-    settings_.aggression = 0;
-    settings_.sacrificeBias = 0;
-    settings_.evalScale = 625;
-    settings_.planRerank = true;
-    settings_.ownBook = true;
-    settings_.bookDepth = 20;
-    settings_.bookVariety = 25;
-    settings_.opening = "Auto";
-    settings_.defense = "Auto";
-    settings_.thinkMode = "Auto";
-    settings_.thinkDepth = 0;
-    settings_.thinkTime = 0;
     board_.setStartPosition();
     manager_.resizeTable(128);
     manager_.setInfoSink([this](const std::string& text) { println(text); });
@@ -79,6 +64,7 @@ void UciEngine::handleCommand(const std::string& line) {
         handleSetOption(line);
     } else if (command == "ucinewgame") {
         quiesce();
+        settings_.plan = {};
         board_.setStartPosition();
         manager_.clearTable();
     } else if (command == "position") {
@@ -95,13 +81,13 @@ void UciEngine::handleCommand(const std::string& line) {
 }
 
 void UciEngine::handleUci() {
-    println("id name YACE 1.4.1");
+    println("id name YACE 1.5.1");
     println("id author YACE contributors");
     println("option name Hash type spin default 128 min 1 max 32768");
     println("option name Threads type spin default 1 min 1 max 128");
-    println("option name Aggression type spin default 0 min 0 max 300");
-    println("option name Contempt type spin default 0 min 0 max 200");
-    println("option name SacrificeBias type spin default 0 min 0 max 300");
+    println("option name Aggression type spin default 240 min 0 max 300");
+    println("option name Contempt type spin default 15 min 0 max 200");
+    println("option name SacrificeBias type spin default 240 min 0 max 300");
     println("option name EvalScale type spin default 625 min 200 max 2000");
     println("option name PlanRerank type spin default 1 min 0 max 1");
     println("option name OwnBook type check default true");
@@ -171,6 +157,10 @@ void UciEngine::handleSetOption(const std::string& line) {
     if (value.empty()) {
         return;
     }
+    if (name == "Aggression" || name == "Contempt" || name == "SacrificeBias" || name == "EvalScale") {
+        manager_.clearTable();
+    }
+    settings_.plan = {};
     if (name == "Hash") {
         const int megabytes = std::clamp(std::atoi(value.c_str()), 1, 32768);
         settings_.hashMegabytes = megabytes;
@@ -302,12 +292,22 @@ void UciEngine::handlePosition(const std::string& line) {
 void UciEngine::startSearch(const SearchLimits& limits) {
     const Board root = board_;
     const SearchSettings settings = settings_;
+    settings_.plan = {};
     searchThread_ = std::thread([this, root, limits, settings]() {
         if (!limits.infinite) {
             std::string bookInfo;
+            const bool attacking = settings.aggression >= 180;
+            const bool white = root.sideToMove() == White;
+            const std::string& family = white ? settings.opening : settings.defense;
+            const bool autoAttack = attacking && (family == "Auto" || family == "auto");
+            const std::string opening = autoAttack && white
+                ? (settings.sacrificeBias >= 200 ? "Scotch_Gambit" : "Scotch_Game")
+                : settings.opening;
+            const std::string defense = autoAttack && !white
+                ? (root.pieces(White, Pawn) & squareBit(e4) ? "Sicilian_Defence" : "Kings_Indian_Defence")
+                : settings.defense;
             const Move bookMove = book::chooseMove(root, settings.ownBook, settings.bookDepth,
-                                                   settings.bookVariety, settings.opening,
-                                                   settings.defense, bookInfo);
+                                                   settings.bookVariety, opening, defense, bookInfo);
             if (!bookMove.isNone()) {
                 println("info string " + bookInfo);
                 println("bestmove " + moveName(bookMove));
@@ -315,6 +315,9 @@ void UciEngine::startSearch(const SearchLimits& limits) {
             }
         }
         const SearchResult result = manager_.search(root, limits, settings);
+        if (!limits.infinite && settings.planRerank) {
+            settings_.plan = result.nextPlan;
+        }
         if (result.bestMove.isNone()) {
             println("bestmove 0000");
         } else {

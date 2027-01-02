@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.5.1
+
+- Persist up to three planned moves across matching replies. Search close alternatives without attack, sacrifice and contempt bonuses before changing the final move.
+- Check material offers against legal captures and the opponent's best reply. Prefer a safer alternative when a sacrifice loses its compensation.
+- Add the Scotch Gambit to the attacking repertoire and raise the default SacrificeBias to 240.
+
+## 1.5.0
+
+- Integrated Leorik 3.2 NNUE with five mirrored king buckets, 640 hidden units per perspective and eight material buckets.
+- Default attack settings are Aggression 240, SacrificeBias 180 and Contempt 15. Coordinated attacks and pressure on the enemy king receive a bounded bonus that fades in the endgame.
+- Search protects attacking moves around the enemy king from early quiet-move pruning. Checks retain their full depth. Null moves cannot follow another null move.
+- Fixed plan verification before search shutdown, illegal king recaptures in exchange evaluation and transposition entries retaining moves from unrelated positions.
+- Auto repertoire favors the Scotch, Sicilian and King's Indian in attacking mode.
+
 ## 1.4.1
 
 - Canonicalize the en passant square: YACE only stores and hashes it when an enemy pawn can actually capture en passant, matching standard FEN producers such as chess.js. This fixes named opening book lookups when Chess Lab (or any GUI) starts from a FEN instead of a `position startpos moves ...` sequence; e.g. after `e4 c6 d4 d5` the Alien Gambit line now plays `b1c3` again.

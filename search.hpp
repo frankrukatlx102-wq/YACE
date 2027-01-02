@@ -27,14 +27,22 @@ struct SearchLimits {
     bool ponder = false;
 };
 
+struct Continuation {
+    std::uint64_t position = 0;
+    Move move = Move::none();
+};
+
+using Plan = std::array<Continuation, 3>;
+
 struct SearchSettings {
     int threads = 1;
     int hashMegabytes = 128;
-    int contempt = 0;
-    int aggression = 0;
-    int sacrificeBias = 0;
+    int contempt = 15;
+    int aggression = 240;
+    int sacrificeBias = 240;
     int evalScale = 625;
     bool planRerank = true;
+    Plan plan{};
     bool ownBook = true;
     int bookDepth = 20;
     int bookVariety = 25;
@@ -51,6 +59,7 @@ struct SearchResult {
     int depth = 0;
     std::uint64_t nodes = 0;
     bool completed = false;
+    Plan nextPlan{};
 };
 
 struct TranspositionEntry {

@@ -2,23 +2,21 @@
 
 ## Leorik NNUE weights
 
-`yace.nnue` is `512HL-S-5732M-Tmix-Q5-v19.nnue` from Leorik 3.1 by Thomas Jahn
-(lithander).
+`yace.nnue` is the original `640HL-S-5io8-6116M-FRCv1.nnue` from Leorik 3.2 by Thomas Jahn (lithander).
+The feature mapping, king buckets and output scaling follow the Leorik 3.2 evaluation code.
 
-Source: https://github.com/lithander/Leorik
+Source: https://github.com/lithander/Leorik/tree/3.2/Leorik.Core
 
-The original file is 789,568 bytes with SHA-256
-`2762E7E00FC075D4155DCA99026AA58E1B75148B664F7CD3F628C331DB833CA2`.
-YACE stores the first 789,506 bytes, which exactly contain the trained
-`(768 -> 512) x 2 -> 1` SCReLU network fields; the removed 62 trailing bytes are
-ASCII alignment padding. No trained weights were changed.
+The file is 4,937,024 bytes with SHA-256
+`8D1DDFF989E0172E9A7B02B745C5BF7E276963F7430C805D19E9E612109284BE`.
+The first 4,936,976 bytes contain the trained weights and biases. The remaining bytes are padding.
 
 Leorik is distributed under the MIT License:
 
 ```text
 MIT License
 
-Copyright (c) 2022 Thomas Jahn
+Copyright (c) 2023 Thomas Jahn
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

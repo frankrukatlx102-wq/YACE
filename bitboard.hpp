@@ -54,7 +54,11 @@ struct AttackTables {
     std::array<std::array<Bitboard, 64>, 64> line{};
 };
 
-AttackTables& attacks() noexcept;
+extern AttackTables gAttackTables;
+
+inline AttackTables& attacks() noexcept {
+    return gAttackTables;
+}
 
 }
 
